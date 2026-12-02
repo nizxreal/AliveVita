@@ -20,6 +20,12 @@ SECRET_PATHS = [
     "firmware_esp32_alive/secrets.h",
     "android/app/google-services.json",
 ]
+ROLE_SECRETS = {
+    "all": SECRET_PATHS,
+    "rpi": ["rpi_backend/.env"],
+    "esp32": ["firmware_esp32_alive/secrets.h"],
+    "flutter": ["android/app/google-services.json"],
+}
 
 
 def _derive_keys(password: str, salt: bytes) -> tuple[bytes, bytes]:
@@ -58,7 +64,7 @@ def encrypt_vault(password: str, paths: list[str] = SECRET_PATHS) -> int:
     return count
 
 
-def decrypt_vault(password: str) -> list[str]:
+def decrypt_vault(password: str, allowed: list[str] | None = None) -> list[str]:
     blob = VAULT_FILE.read_bytes()
     if len(blob) < 68 or blob[:4] != b"ALV1":
         raise ValueError("Format secrets.enc tidak valid.")
@@ -69,10 +75,11 @@ def decrypt_vault(password: str) -> list[str]:
         raise ValueError("Password salah atau secrets.enc rusak.")
     ks = _keystream(enc_key, nonce, len(ct))
     raw = bytes(a ^ b for a, b in zip(ct, ks))
+    targets = set(allowed or SECRET_PATHS)
     extracted = []
     with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
         for name in zf.namelist():
-            if name not in SECRET_PATHS:
+            if name not in targets:
                 continue
             dst = ROOT / name
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -103,42 +110,53 @@ def main() -> None:
         print(f"[OK] {count} file secret dikunci ke {VAULT_FILE.name}.")
         return
 
+    role = "all"
+    if "--role" in sys.argv:
+        idx = sys.argv.index("--role")
+        if idx + 1 >= len(sys.argv) or sys.argv[idx + 1] not in ROLE_SECRETS:
+            print("[ERROR] Role valid: all, esp32, flutter, rpi")
+            sys.exit(1)
+        role = sys.argv[idx + 1]
+
     check_only = "--check" in sys.argv
-    print("=== ALIVE Monorepo Setup ===")
+    print(f"=== ALIVE Monorepo Setup (role={role}) ===")
 
     if VAULT_FILE.exists() and not check_only:
         pw = getpass.getpass("Masukkan password brankas tim (Enter untuk skip): ")
         if pw:
             try:
-                files = decrypt_vault(pw)
+                files = decrypt_vault(pw, ROLE_SECRETS[role])
                 print(f"[OK] Terbuka dari {VAULT_FILE.name}: {', '.join(files)}")
             except ValueError as e:
                 print(f"[ERROR] {e}")
                 sys.exit(1)
 
-    copy_if_missing(ROOT / "rpi_backend/.env.example", ROOT / "rpi_backend/.env")
-    copy_if_missing(
-        ROOT / "firmware_esp32_alive/secrets.h.example",
-        ROOT / "firmware_esp32_alive/secrets.h",
-    )
-
-    if shutil.which("flutter"):
+    if role in ("all", "rpi"):
+        copy_if_missing(ROOT / "rpi_backend/.env.example", ROOT / "rpi_backend/.env")
+        rpi_dir = ROOT / "rpi_backend"
+        venv_dir = rpi_dir / ".venv"
+        venv_py = venv_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
         if not check_only:
-            run(["flutter", "pub", "get"])
+            if not venv_py.exists():
+                run([sys.executable, "-m", "venv", str(venv_dir)])
+            run([str(venv_py), "-m", "pip", "install", "-r", "requirements.txt"], cwd=rpi_dir)
         else:
-            print("[OK] Flutter SDK terdeteksi")
-    else:
-        print("[SKIP] Flutter SDK belum terpasang (wajib untuk tim mobile)")
+            print(f"[OK] Python {sys.version.split()[0]} terdeteksi")
 
-    rpi_dir = ROOT / "rpi_backend"
-    venv_dir = rpi_dir / ".venv"
-    venv_py = venv_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-    if not check_only:
-        if not venv_py.exists():
-            run([sys.executable, "-m", "venv", str(venv_dir)])
-        run([str(venv_py), "-m", "pip", "install", "-r", "requirements.txt"], cwd=rpi_dir)
-    else:
-        print(f"[OK] Python {sys.version.split()[0]} terdeteksi")
+    if role in ("all", "esp32"):
+        copy_if_missing(
+            ROOT / "firmware_esp32_alive/secrets.h.example",
+            ROOT / "firmware_esp32_alive/secrets.h",
+        )
+
+    if role in ("all", "flutter"):
+        if shutil.which("flutter"):
+            if not check_only:
+                run(["flutter", "pub", "get"])
+            else:
+                print("[OK] Flutter SDK terdeteksi")
+        else:
+            print("[SKIP] Flutter SDK belum terpasang (wajib untuk tim mobile)")
 
     print("\nSetup selesai.")
 

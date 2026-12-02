@@ -1,0 +1,53 @@
+# HERMES.md - Panduan Agent & Status Proyek AliveVita
+
+Baca file ini di awal setiap sesi. Setiap agent/anggota tim yang melakukan perubahan kode dan `git push` WAJIB memperbarui persentase progres di file ini dan menambahkan catatan ke `CHANGELOG.md`.
+
+## 1. Peta Monorepo & Pembagian Role
+
+Repo: `https://github.com/nizxreal/AliveVita.git` (branch `main`)
+
+| Role | Folder Fokus | Kebutuhan Secret | Verifikasi Sebelum Push |
+|------|--------------|------------------|-------------------------|
+| `flutter` | `lib/`, `assets/`, `test/`, `android/`, `pubspec.yaml` | `android/app/google-services.json` | `flutter analyze --no-fatal-infos && flutter test` |
+| `esp32` | `firmware_esp32_alive/`, `esp_linoplantsystem/` | `firmware_esp32_alive/secrets.h` | Compile di Arduino IDE / cek syntax |
+| `rpi` | `rpi_backend/` | `rpi_backend/.env` | `python3 -m py_compile rpi_backend/*.py && bash -n rpi_backend/run_all.sh` |
+| `root` (semua) | `HERMES.md`, `CHANGELOG.md`, `setup.py`, `RENCANA_2ESP.md`, `BOOKMARK.md` | `secrets.enc` | — |
+
+Aturan anti-konflik:
+- Root file (`HERMES.md`, `CHANGELOG.md`, `setup.py`, `RENCANA_2ESP.md`, `.gitignore`) selalu di-clone oleh semua role.
+- Tim hanya mengedit folder sesuai role-nya (kecuali `HERMES.md` & `CHANGELOG.md` saat push).
+- Jalankan `python3 setup.py --role <esp32|flutter|rpi|all>` setelah clone untuk membuka secret dan menyiapkan environment khusus role tersebut.
+
+## 2. Kondisi & Persentase Progres Kode (Update Terakhir: 2026-12-02)
+
+| Komponen | Progres | Status Saat Ini | Target Berikutnya |
+|----------|---------|-----------------|-------------------|
+| Flutter App (`lib/`) | 85% | Rebranding ALIVE selesai, UI & Firebase RTDB jalan, `flutter analyze` & `flutter test` 0 error | Tambah kontrol Solenoid Isi Air & Drainase (`drain_cmd`/`drain_state`) sesuai `RENCANA_2ESP.md` |
+| ESP32 Firmware (`firmware_esp32_alive/`) | 55% | Firmware 1-ESP32 stabil (DHT22 + RS485 7-in-1 + 2 relay), template `secrets.h.example` siap | Pisah jadi 2 node (ESP1 Sensor + ESP2 Actuator + state machine drainase + limit switch) |
+| RPi Backend (`rpi_backend/`) | 85% | Display Pygame 3 mood, Voice Assistant, Gemini hybrid intent, `run_all.sh` portabel | Sinkronisasi kontrol baru jika `RENCANA_2ESP.md` aktif |
+| Integrasi & Tooling Repo | 90% | Monorepo clean, `setup.py` + brankas `secrets.enc` + panduan `HERMES.md` | Push `secrets.enc` & uji sparse-checkout oleh tim |
+
+**Total Progres Keseluruhan ALIVE: ~79%**
+
+Aturan hitung persentase saat update:
+- Naikkan persentase komponen hanya jika kode sudah terverifikasi lolos test/compile.
+- Catat persentase baru di tabel ini + tulis ringkasan perubahan di `CHANGELOG.md` sebelum `git push`.
+
+## 3. Kontrak Firebase RTDB (Jangan Ubah Sepihak)
+
+URL: `https://linoplantsys-default-rtdb.asia-southeast1.firebasedatabase.app`
+Root path: `/sips`
+
+- `/master` (`bool`): `true` = AUTO, `false` = MANUAL
+- `/sips/sensors`: data suhu, kelembapan udara, kelembapan tanah, pH, EC/NPK, cahaya (LDR)
+- `/sips/actuators`: `water_pump`, `mist_pump`, (rencana: `fill_valve`, `drain_cmd`, `drain_state`)
+- `/sips/schedules`: jadwal penyiraman
+
+## 4. Protokol Wajib Sebelum `git push` (Untuk Semua Hermes / Tim)
+
+1. `git pull --rebase origin main` dulu sebelum push agar `CHANGELOG.md` dan `HERMES.md` tidak bentrok.
+2. Jalankan verifikasi komponen sesuai tabel di bagian 1.
+3. Update persentase & baris status komponen di `HERMES.md`.
+4. Tambahkan entri baru di bagian atas `CHANGELOG.md` dengan format:
+   `## [YYYY-MM-DD] - [<role>] <ringkasan perubahan>`
+5. Commit dan push perubahan (`git add ... && git commit -m "..." && git push origin main`).
