@@ -1,0 +1,166 @@
+# Rencana Arsitektur 2 ESP32 - ALIVE System
+
+Status: DRAFT / BRAINSTORMING (belum dieksekusi ke kode)
+
+---
+
+## 1. Pembagian Tugas Hardware
+
+### ESP1 — Sensor Node
+Tugas: baca semua sensor, kirim 1x PATCH ke `/sips/sensors.json` tiap 5 detik.
+
+| # | Sensor | Pin | Catatan |
+|---|--------|-----|---------|
+| 1 | LDR (cahaya) | GPIO 34 (ADC1) | Analog, kirim nilai intensitas (0-4095) |
+| 2 | DHT22 (suhu & kelembapan udara) | GPIO 4 | Digital, library DHT |
+| 3 | pH Air (kolam) | GPIO 35 (ADC1) | Analog, perlu kalibrasi offset |
+| 4 | 7-in-1 Soil (RS485->TTL) | RX 16, TX 17, DE/RE 5 | ModbusMaster, 4800 baud |
+
+ESP1 TIDAK mengontrol aktuator apapun. Hanya kirim data.
+
+### ESP2 — Actuator Node
+Tugas: baca Firebase (`/master`, `/sips/sensors`, `/sips/actuators`), kontrol aktuator.
+Semua relay Active LOW (sama seperti sebelumnya).
+
+| # | Aktuator | Tipe | Pin Relay | Catatan |
+|---|----------|------|-----------|---------|
+| 1 | Water Pump | Relay ON/OFF | TBD | AUTO: ikut soil moisture histeresis |
+| 2 | Mist Pump | Relay ON/OFF | TBD | AUTO: ikut air humidity histeresis |
+| 3 | Isi Air (Solenoid Valve) | Relay ON/OFF | TBD | MANUAL ONLY (dari App/RPi) |
+| 4 | Drainase (Motor DC 12V) | 2x Relay + 2x Limit Switch | TBD | MANUAL ONLY, detail di bawah |
+
+---
+
+## 2. Logika Drainase (Motor DC 12V)
+
+### Hardware
+- Relay A: putar motor arah BUKA
+- Relay B: putar motor arah TUTUP
+- Limit Switch A: posisi TERTUTUP penuh (wired NO, INPUT_PULLUP, aktif = LOW saat ditekan)
+- Limit Switch B: posisi TERBUKA penuh (wired NO, INPUT_PULLUP, aktif = LOW saat ditekan)
+
+### State Machine
+
+```
+                  cmd=OPEN              LS_B tertekan
+  [CLOSED] ───────────────> [OPENING] ──────────────> [OPEN]
+     ^                                                   |
+     |           LS_A tertekan              cmd=CLOSE    |
+     +──────── [CLOSING] <───────────────────────────────+
+
+  [UNKNOWN] = boot awal / tidak ada LS tertekan -> diam, tunggu perintah
+```
+
+State: UNKNOWN, CLOSED, OPENING, OPEN, CLOSING, ERROR
+
+### Alur
+1. **BUKA**: cmd "open" diterima -> cek bukan sedang OPENING/CLOSING -> Relay A ON, mulai timer.
+   Motor jalan sampai Limit Switch B tertekan -> Relay A OFF -> state = OPEN.
+2. **TUTUP**: cmd "close" diterima -> cek bukan sedang OPENING/CLOSING -> Relay B ON, mulai timer.
+   Motor jalan sampai Limit Switch A tertekan -> Relay B OFF -> state = CLOSED.
+3. **TIMEOUT**: jika motor jalan > 10 detik tanpa limit switch -> KEDUA relay OFF -> state = ERROR.
+4. **INTERLOCK**: Relay A & B tidak boleh ON bersamaan. Jeda dead-time 150ms saat balik arah.
+5. **BOOT**: state = UNKNOWN. Cek limit switch:
+   - LS_A tertekan -> state = CLOSED
+   - LS_B tertekan -> state = OPEN
+   - Tidak ada -> state = UNKNOWN, diam tunggu perintah dari App/RPi.
+
+### Firebase Path Drainase
+- `/sips/actuators/drain_cmd` : "open" / "close" / "stop" (perintah dari App/RPi, ESP2 baca & eksekusi)
+- `/sips/actuators/drain_state` : "unknown" / "closed" / "opening" / "open" / "closing" / "error" (ESP2 tulis, App baca)
+
+---
+
+## 3. Mode Master (/master)
+
+### master = true (AUTO)
+- Water Pump: ikut histeresis soil moisture (ON < 60%, OFF >= 80%)
+- Mist Pump: ikut histeresis air humidity (ON < 70%, OFF >= 80%)
+- Isi Air: TIDAK ADA AUTO, tombol di App/RPi saja
+- Drainase: TIDAK ADA AUTO, tombol di App/RPi saja
+
+### master = false (MANUAL)
+- Semua aktuator 100% dikendalikan dari App/RPi via Firebase `/sips/actuators/*`
+- ESP2 baca nilai boolean/string dari Firebase dan terapkan ke relay
+
+---
+
+## 4. Fail-Safe ESP2
+
+| Kondisi | Aksi |
+|---------|------|
+| WiFi/Firebase putus > 30 detik (mode AUTO) | Matikan Water Pump & Mist Pump. Isi Air & Drainase tetap di posisi terakhir (solenoid tutup = aman, motor diam = aman). |
+| WiFi pulih + data sensor valid + kondisi masih butuh air | Pompa jalan lagi otomatis sesuai histeresis |
+| Drainase motor > 10 detik tanpa limit switch | Kedua relay OFF, state = ERROR, upload ke Firebase |
+
+---
+
+## 5. Firebase RTDB Struktur (Rencana Baru)
+
+```
+/master : true/false
+
+/sips/sensors/air        : { temperature, humidity }
+/sips/sensors/soil       : { moisture, temperature, ec, ph, nitrogen, phosphorus, potassium }
+/sips/sensors/water      : { ph }
+/sips/sensors/light      : { intensity }    <-- BARU (LDR)
+
+/sips/actuators/water_pump  : true/false
+/sips/actuators/mist_pump   : true/false
+/sips/actuators/fill_valve  : true/false     <-- BARU (solenoid isi air)
+/sips/actuators/drain_cmd   : "open"/"close"/"stop"  <-- BARU (perintah drainase)
+/sips/actuators/drain_state : "unknown"/"closed"/"opening"/"open"/"closing"/"error"  <-- BARU (status drainase, ditulis ESP2)
+```
+
+---
+
+## 6. Dampak ke Komponen Lain (Untuk Dikerjakan)
+
+### ESP1 Firmware (baru)
+- [ ] Sketch baru: sensor-only, kirim 1x PATCH `/sips/sensors.json`
+- [ ] LDR analog read (GPIO 34) + averaging
+- [ ] DHT22 (GPIO 4)
+- [ ] pH Air analog (GPIO 35) + kalibrasi
+- [ ] Soil 7-in-1 RS485 (GPIO 16/17/5)
+- [ ] Non-blocking WiFi, TLS reuse, fail counter
+
+### ESP2 Firmware (baru)
+- [ ] Sketch baru: actuator-only
+- [ ] Baca /master tiap 3 detik
+- [ ] Mode AUTO: baca /sips/sensors, histeresis Water Pump & Mist Pump
+- [ ] Mode MANUAL: baca /sips/actuators, terapkan semua relay
+- [ ] Drainase state machine (Relay A/B, LS A/B, timeout 10s, interlock)
+- [ ] Isi Air solenoid relay
+- [ ] Fail-safe: matikan pompa jika WiFi putus > 30s
+- [ ] Upload drain_state ke Firebase saat berubah
+
+### Flutter App
+- [ ] Tampilkan sensor LDR (cahaya)
+- [ ] Tombol kontrol Isi Air (solenoid)
+- [ ] Tombol kontrol Drainase (BUKA/TUTUP) + tampilkan status (UNKNOWN/CLOSED/OPEN/OPENING/CLOSING/ERROR)
+- [ ] Tampilkan fail-safe status jika ESP2 offline
+
+### RPi Backend (saat RPi menyala)
+- [ ] Update intent voice untuk Isi Air & Drainase
+- [ ] Baca sensor LDR dari Firebase
+- [ ] Baca drain_state untuk feedback suara
+
+---
+
+## 7. Pertanyaan Terbuka (Tersisa)
+
+1. Pin assignment ESP2 (Water Pump, Mist Pump, Solenoid, Relay A drainase, Relay B drainase, LS A, LS B) — tentukan nanti saat wiring?
+2. LDR perlu threshold tertentu untuk notifikasi (misal "terlalu gelap") atau cukup kirim raw value saja?
+3. Isi Air (solenoid) ada safety timeout juga (auto tutup setelah X menit) atau murni manual sampai user matikan?
+4. Sensor ketinggian air di kolam ada rencana ditambah, atau cukup manual isi air?
+
+---
+
+## 8. Konfirmasi yang Sudah Dijawab
+
+1. LDR -> Analog, kirim nilai intensitas. DONE
+2. Relay ESP2 -> Active LOW, sama seperti sebelumnya. DONE
+3. Limit Switch -> NO + INPUT_PULLUP. Timeout drainase = 10 detik. DONE
+4. Boot drainase -> UNKNOWN dulu, diam tunggu perintah. DONE
+5. Isi Air & Drainase -> MANUAL ONLY. Water/Mist Pump -> AUTO ikut sensor jika master=true. DONE
+6. Fail-safe -> Matikan pompa saat WiFi putus > 30s. Jalan lagi otomatis saat data valid & masih butuh. DONE

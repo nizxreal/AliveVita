@@ -1,0 +1,17 @@
+[Unit]
+Description=Plantsystem Backend Autostart
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/Desktop/plantsystem_backend
+ExecStart=/usr/bin/python3 /home/pi/Desktop/plantsystem_backend/wifi_connect.py
+ExecStartPost=/usr/bin/python3 /home/pi/Desktop/plantsystem_backend/display_touch.py &
+ExecStartPost=/usr/bin/python3 /home/pi/Desktop/plantsystem_backend/assistant_ai.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

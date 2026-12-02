@@ -1,0 +1,171 @@
+ALIVE - PANDUAN CARA KERJA PROYEK
+==================================
+
+ALIVE (Aquaponics Life Intelligence & Vegetation Expression) adalah sistem
+monitoring dan otomasi tanaman berbasis IoT dengan 3 komponen utama yang
+saling terhubung melalui Firebase Realtime Database (RTDB).
+
+Catatan penamaan historis:
+Proyek ini awalnya bernama SIPS / SMILE. Karena itu beberapa path lama masih
+dipertahankan agar kompatibel: root database /sips, nama folder Flutter
+lino_plantsystem, dan nama service Raspberry Pi smile-display.service.
+
+
+1. ARSITEKTUR BESAR SISTEM
+--------------------------
+
+  +-----------------------+    Wi-Fi / HTTPS     +------------------------------+
+  |   ESP32 Controller    | <------------------> |  Firebase Realtime Database  |
+  |   (Sensor & Relay)    |  PATCH sensors,      |  linoplantsys-default-rtdb   |
+  +-----------------------+  actuators, /master  |  .asia-southeast1            |
+                                                 +------------------------------+
+                                                    ^                        ^
+                            Stream Realtime (SDK)   |                        | REST API
+                                                    v                        v
+                                       +--------------------+    +------------------------+
+                                       | Flutter Mobile App |    | Raspberry Pi Backend   |
+                                       | (Android / HP)     |    | (LCD 7" + Voice AI)    |
+                                       +--------------------+    +------------------------+
+
+Semua komponen berkomunikasi secara asinkron melalui Firebase RTDB.
+Tidak ada koneksi langsung antar perangkat (ESP32 <-> RPi <-> HP).
+
+
+2. STRUKTUR DATA FIREBASE RTDB
+------------------------------
+
+URL: https://linoplantsys-default-rtdb.asia-southeast1.firebasedatabase.app
+
+Struktur path utama:
+- /master                           (true = AUTO, false = MANUAL)
+- /sips/sensors/air/temperature     (suhu udara dari DHT22)
+- /sips/sensors/air/humidity        (kelembapan udara dari DHT22)
+- /sips/sensors/soil/moisture       (kelembapan tanah dari RS485 7-in-1)
+- /sips/sensors/soil/temperature    (suhu tanah)
+- /sips/sensors/soil/ec             (konduktivitas listrik tanah)
+- /sips/sensors/soil/ph             (pH tanah)
+- /sips/sensors/soil/nitrogen       (N)
+- /sips/sensors/soil/phosphorus     (P)
+- /sips/sensors/soil/potassium      (K)
+- /sips/sensors/water/ph            (pH air dari sensor analog pin 35)
+- /sips/actuators/mist_pump         (true = ON, false = OFF)
+- /sips/actuators/water_pump        (true = ON, false = OFF)
+- /sips/schedules/{id}              (jadwal penyiraman: id, name, time,
+                                     target, durationSeconds, frequency,
+                                     isEnabled)
+
+Arti /master:
+- true (AUTO)   : ESP32 menjalankan penyiraman otomatis berdasar threshold
+                  sensor, dan Raspberry Pi menjalankan jadwal /sips/schedules.
+- false (MANUAL): ESP32 berhenti kontrol otomatis, lalu membaca /sips/actuators
+                  tiap 3 detik untuk mengikuti tombol dari HP atau layar RPi.
+
+
+3. DETAIL TIAP KOMPONEN
+-----------------------
+
+A. ESP32 Firmware (Hardware & Sensor)
+   Lokasi file : D:\Arfalindo\lino_plantsystem\firmware_esp32_alive\firmware_esp32_alive.ino
+   Kredensial  : Salin secrets.h.example menjadi secrets.h (isi Wi-Fi dan
+                 URL Firebase). File secrets.h tidak ikut ter-commit ke git.
+
+   Hardware & Pin:
+   - DHT22 (Pin 4)          : Baca suhu & kelembapan udara tiap 2.5 detik.
+   - RS485 Soil 7-in-1      : RX=16, TX=17, DE/RE=5, Baud 4800, Slave ID 1.
+                              Baca moisture, suhu tanah, EC, pH, N, P, K tiap 10 detik.
+   - Water pH Analog (Pin 35): Baca pH air tiap 5 detik.
+   - Relay Active-LOW (LOW = ON, HIGH = OFF):
+     * MIST_PUMP_PIN  = 18
+     * WATER_PUMP_PIN = 19
+
+   Logika Otomatis (saat /master == true):
+   - Mist Pump  : Nyala jika airHumidity < 70.0%, mati jika >= 80.0%.
+   - Water Pump : Nyala jika soilMoisture < 60.0%, mati jika >= 80.0%.
+
+   Ketahanan & Optimasi:
+   - Data air, soil, dan water digabung dalam 1x PATCH /sips/sensors.json tiap 5 detik.
+   - Status pompa hanya dikirim ke Firebase saat nilainya berubah.
+   - Reconnect Wi-Fi bersifat non-blocking (tiap 15 detik, timeout 8 detik),
+     sehingga penyiraman otomatis tetap berjalan meskipun Wi-Fi terputus.
+
+
+B. Flutter Mobile App
+   Lokasi : D:\Arfalindo\lino_plantsystem\lib\
+   Alur   : main.dart -> loadingscreen.dart / loginscreen.dart -> MainPage (5 tab).
+
+   Penjelasan File Penting:
+   - firebase_config.dart & firebase_service.dart
+     Stream realtime ke /sips/sensors, /sips/actuators, /sips/schedules, /master.
+     Parser SensorData.fromMap() mendukung struktur nested ESP32 maupun flat.
+
+   - main.dart (Tab Dashboard)
+     Menampilkan data sensor live, status pompa, dan mood tanaman dari soilMoisture:
+     * > 70%     -> Happy
+     * 30% - 70% -> Crying
+     * < 30%     -> Angry
+
+   - ai_chat_page.dart, gemini_service.dart, voice_service.dart (Tab AI Chat)
+     Asisten chat & suara memakai Gemini (default: gemini-2.5-flash) dengan
+     konteks data sensor live. AI bisa memicu aksi otomatis lewat tag:
+     * [ACTION_ADD_NOTE:{...}]     -> tambah catatan ke tab Notes.
+     * [ACTION_ADD_SCHEDULE:{...}] -> tambah jadwal ke tab Schedule & Firebase.
+
+   - schedule_page.dart (Tab Schedule)
+     Tambah, aktif/nonaktifkan, dan hapus jadwal penyiraman ke /sips/schedules.
+
+   - notes_page.dart (Tab Notes)
+     Catatan perawatan tanaman (penyiraman, pupuk/vitamin, observasi).
+
+   - profile_page.dart (Tab Profile)
+     * Toggle Master Control (AUTO / MANUAL).
+     * Kontrol manual pompa (saat mode MANUAL).
+     * Pengaturan Gemini API Key dan pilihan model (disimpan lokal di HP).
+
+
+C. Raspberry Pi Backend & LCD Display
+   Host       : pi@192.168.111.156 (lino-pi, SSH key auth)
+   Direktori  : /home/pi/Desktop/plantsystem_backend
+   Autostart  : systemd service smile-display.service menjalankan run_all.sh
+                saat boot di DISPLAY=:0.
+
+   run_all.sh menjalankan 2 proses Python bersamaan:
+
+   1) display_ekspresi_pygame.py (pakai /usr/bin/python3)
+      - Layar sentuh Waveshare 7" (1024x600, 30 FPS).
+      - Wajah animasi prosedural dengan 3 kondisi:
+        Normal (hijau), Menyimpang (biru), Kritis (merah).
+      - Mulut bergerak otomatis saat AI berbicara (cek file /tmp/smile_talking).
+      - Menu hamburger: kontrol manual pompa, Masking Ekspresi (untuk demo),
+        Master Control, toggle Mic AI, Log Asisten AI, dan Logout.
+
+   2) assistant_ai.py (pakai .venv/bin/python3)
+      - Alur Suara: Mic USB (sounddevice VAD 44.1kHz) -> Google Speech Recognition
+        -> intent.py -> suara via edge-tts (id-ID-GadisNeural) -> speaker USB.
+      - Intent Router (intent.py): Menangani perintah lokal tanpa kuota LLM
+        (cek sensor, nyalakan/matikan pompa, FAQ offline) dan meneruskan obrolan
+        bebas ke Gemini (llm_client.py dengan rotasi multi API key dari .env).
+      - Schedule Runner (schedule_loop): Tiap 20 detik cek /sips/schedules.
+        Jika /master == true dan jam cocok (HH:MM), pompa target menyala sesuai
+        durationSeconds (batas aman 1-120 detik) lalu mati otomatis.
+
+
+4. PANDUAN CEPAT ANGGOTA BARU
+-----------------------------
+
+1. Menjalankan Flutter App:
+   cd D:\Arfalindo\lino_plantsystem
+   flutter pub get
+   flutter run
+   (Pastikan android/app/google-services.json ada. Isi Gemini API Key di tab Profile.)
+
+2. Upload Firmware ESP32:
+   - Buka D:\Arfalindo\lino_plantsystem\firmware_esp32_alive\firmware_esp32_alive.ino
+   - Salin secrets.h.example -> secrets.h, lalu isi Wi-Fi dan DATABASE_URL.
+   - Install library "DHT sensor library" dan "ModbusMaster", lalu Upload.
+
+3. Akses & Debug Raspberry Pi:
+   ssh pi@192.168.111.156
+   sudo systemctl status smile-display.service
+   sudo systemctl restart smile-display.service
+   tail -f /tmp/display.log
+   tail -f /tmp/assistant.log

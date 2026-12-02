@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""
+ALIVE / smile Voice Assistant - Tanpa PyAudio
+Menggunakan sounddevice (VAD ringan) + Edge-TTS + Schedule Runner.
+"""
+
+import os
+import re
+import time
+import asyncio
+import io
+import wave
+import datetime
+import numpy as np
+import sounddevice as sd
+import speech_recognition as sr
+from firebase_client import FirebaseRTDB, describe_sensors
+from llm_client import GeminiRotator
+from intent import route_intent, local_answer
+from dotenv import load_dotenv
+
+load_dotenv()
+
+SAMPLE_RATE = 44100
+CHANNELS = 1
+MAX_RECORD_SEC = 6.0
+SILENCE_TIMEOUT_SEC = 1.2
+ENERGY_THRESHOLD = 350
+VOICE_ID = os.getenv("TTS_VOICE", "id-ID-GadisNeural")
+TTS_RATE = os.getenv("TTS_RATE", "+5%")
+TTS_PITCH = os.getenv("TTS_PITCH", "+0Hz")
+TALKING_FLAG = "/tmp/smile_talking"
+
+_recognizer = sr.Recognizer()
+_cached_playback_dev = None
+
+
+def find_playback_device():
+    """Cari ALSA playback device USB, fallback ke 'default'."""
+    global _cached_playback_dev
+    if _cached_playback_dev:
+        return _cached_playback_dev
+    try:
+        import subprocess
+        out = subprocess.check_output(["aplay", "-l"], text=True, stderr=subprocess.DEVNULL)
+        for line in out.splitlines():
+            m = re.search(r"card (\d+):.*USB.*device (\d+):", line, re.IGNORECASE)
+            if m:
+                _cached_playback_dev = f"plughw:{m.group(1)},{m.group(2)}"
+                return _cached_playback_dev
+    except Exception:
+        pass
+    _cached_playback_dev = "default"
+    return _cached_playback_dev
+
+
+def _set_talking(active: bool):
+    try:
+        if active:
+            with open(TALKING_FLAG, "w") as f:
+                f.write("1")
+        elif os.path.exists(TALKING_FLAG):
+            os.remove(TALKING_FLAG)
+    except OSError:
+        pass
+
+
+async def speak(text):
+    """Generate suara dengan edge-tts dan putar non-blocking via aplay."""
+    print("[AI]:", text)
+    temp_mp3 = "/tmp/temp_response.mp3"
+    temp_wav = "/tmp/temp_response.wav"
+
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "edge-tts", "--text", text, "--voice", VOICE_ID,
+            "--rate", TTS_RATE, "--pitch", TTS_PITCH,
+            "--write-media", temp_mp3,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await proc.wait()
+
+        if os.path.exists(temp_mp3):
+            conv = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-y", "-i", temp_mp3, "-ac", "1", "-ar", "44100", temp_wav,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            if await conv.wait() == 0:
+                _set_talking(True)
+                play = await asyncio.create_subprocess_exec(
+                    "aplay", "-D", find_playback_device(), temp_wav,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                await play.wait()
+    except Exception as e:
+        print(f"(Gagal putar: {e})")
+    finally:
+        _set_talking(False)
+        for f in (temp_mp3, temp_wav):
+            try:
+                if os.path.exists(f):
+                    os.remove(f)
+            except OSError:
+                pass
+
+
+def find_input_device():
+    """Cari index device mic USB di sounddevice."""
+    try:
+        devices = sd.query_devices()
+        for idx, dev in enumerate(devices):
+            if dev.get("max_input_channels", 0) > 0 and "USB" in dev.get("name", ""):
+                return idx
+        def_in = sd.default.device[0]
+        return def_in if def_in != -1 else None
+    except Exception:
+        return None
+
+
+def listen_sounddevice():
+    """Rekam dari mic dengan deteksi suara/hening sederhana, kirim ke Google STT."""
+    print("[Mendengarkan...]")
+    try:
+        mic_idx = find_input_device()
+        chunk_samples = int(SAMPLE_RATE * 0.1)
+        frames = []
+        speech_started = False
+        last_voice_time = time.monotonic()
+        start_time = last_voice_time
+
+        with sd.InputStream(samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="int16", device=mic_idx, blocksize=chunk_samples) as stream:
+            while True:
+                if os.path.exists("/tmp/assistant_mic_muted"):
+                    return None
+                data, _ = stream.read(chunk_samples)
+                frames.append(data.copy())
+                now = time.monotonic()
+                peak = int(np.max(np.abs(data)))
+
+                if peak >= ENERGY_THRESHOLD:
+                    speech_started = True
+                    last_voice_time = now
+
+                if speech_started and (now - last_voice_time) >= SILENCE_TIMEOUT_SEC:
+                    break
+                if not speech_started and (now - start_time) >= 4.0:
+                    print("(Suara terlalu pelan)")
+                    return None
+                if (now - start_time) >= MAX_RECORD_SEC:
+                    break
+
+        if not speech_started or not frames:
+            print("(Suara terlalu pelan)")
+            return None
+
+        recording = np.concatenate(frames, axis=0)
+        wav_io = io.BytesIO()
+        with wave.open(wav_io, "wb") as wf:
+            wf.setnchannels(CHANNELS)
+            wf.setsampwidth(2)
+            wf.setframerate(SAMPLE_RATE)
+            wf.writeframes(recording.tobytes())
+        wav_io.seek(0)
+
+        with sr.AudioFile(wav_io) as source:
+            audio_data = _recognizer.record(source)
+            text = _recognizer.recognize_google(audio_data, language="id-ID")
+            print("[User]:", text)
+            return text.lower()
+
+    except sr.UnknownValueError:
+        print("(Tidak terdengar jelas)")
+        return None
+    except sr.RequestError as e:
+        print(f"(Gagal koneksi STT: {e})")
+        return None
+    except Exception as e:
+        print(f"(Error: {e})")
+        return None
+
+
+async def _run_pump_timed(db: FirebaseRTDB, target: str, duration: int):
+    is_mist = "mist" in target.lower()
+    try:
+        if is_mist:
+            await asyncio.to_thread(db.set_mist_pump, True)
+            await asyncio.sleep(duration)
+            await asyncio.to_thread(db.set_mist_pump, False)
+        else:
+            await asyncio.to_thread(db.set_water_pump, True)
+            await asyncio.sleep(duration)
+            await asyncio.to_thread(db.set_water_pump, False)
+    except Exception as e:
+        print(f"(Error jadwal pompa: {e})")
+
+
+async def schedule_loop(db: FirebaseRTDB):
+    """Jalankan jadwal penyiraman dari Firebase (/sips/schedules) saat mode AUTO."""
+    last_triggered = {}
+    while True:
+        try:
+            now = datetime.datetime.now()
+            hhmm = now.strftime("%H:%M")
+            today = now.strftime("%Y-%m-%d")
+
+            is_auto = await asyncio.to_thread(db.get_master)
+            if is_auto:
+                schedules = await asyncio.to_thread(db.get, "sips/schedules")
+                if isinstance(schedules, dict):
+                    for sid, item in schedules.items():
+                        if not isinstance(item, dict) or not item.get("isEnabled", True):
+                            continue
+                        if item.get("time") == hhmm and last_triggered.get(sid) != f"{today} {hhmm}":
+                            last_triggered[sid] = f"{today} {hhmm}"
+                            duration = int(item.get("durationSeconds", 10) or 10)
+                            target = str(item.get("target", "Water Pump"))
+                            print(f"[Jadwal] Menjalankan {item.get('name', sid)} ({target}, {duration}s)")
+                            asyncio.create_task(_run_pump_timed(db, target, max(1, min(duration, 120))))
+        except Exception as e:
+            print(f"(Error schedule_loop: {e})")
+        await asyncio.sleep(20)
+
+
+async def main():
+    _set_talking(False)
+    db = FirebaseRTDB()
+    gemini = GeminiRotator()
+    print("=" * 60)
+    print("ALIVE / smile AI VOICE ASSISTANT")
+    print("Contoh: 'status tanaman', 'nyalakan pompa', 'keluar'")
+    print("=" * 60)
+
+    sched_task = asyncio.create_task(schedule_loop(db))
+    await speak("Sistem ALIVE siap. Ada yang bisa saya bantu?")
+
+    try:
+        while True:
+            if os.path.exists("/tmp/assistant_mic_muted"):
+                await asyncio.sleep(0.5)
+                continue
+
+            user_input = await asyncio.to_thread(listen_sounddevice)
+            if not user_input:
+                continue
+
+            intent = route_intent(user_input)
+
+            if intent["type"] == "exit":
+                await speak("Baik, sistem dinonaktifkan. Sampai jumpa!")
+                break
+
+            if intent["type"] == "actuator":
+                if intent["target"] == "water":
+                    await asyncio.to_thread(db.set_water_pump, intent["state"])
+                    await speak("Pompa air penyiraman dinyalakan." if intent["state"] else "Pompa air penyiraman dimatikan.")
+                else:
+                    await asyncio.to_thread(db.set_mist_pump, intent["state"])
+                    await speak("Pompa pengkabutan diaktifkan." if intent["state"] else "Pompa pengkabutan dimatikan.")
+
+            elif intent["type"] == "sensor":
+                sensors = await asyncio.to_thread(db.get_sensors)
+                await speak(describe_sensors(sensors))
+
+            else:
+                answer = await asyncio.to_thread(local_answer, intent, db)
+                if answer:
+                    await speak(answer)
+                else:
+                    sensors = await asyncio.to_thread(db.get_sensors)
+                    sensor_context = describe_sensors(sensors)
+                    response = await asyncio.to_thread(gemini.ask, user_input, sensor_context)
+                    if response:
+                        await speak(response)
+                    elif gemini.has_keys:
+                        await speak("Maaf, koneksi asisten sedang bermasalah. Coba lagi sebentar ya.")
+                    else:
+                        await speak("Aku bisa ngobrol soal tanaman, sensor, tanah, dan penyiraman. Coba tanya kondisi tanaman ya.")
+    finally:
+        sched_task.cancel()
+        _set_talking(False)
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        _set_talking(False)
+        print("\nProgram dihentikan.")
