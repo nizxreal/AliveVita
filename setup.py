@@ -101,8 +101,9 @@ def copy_if_missing(src: Path, dst: Path) -> None:
 
 
 def run(cmd: list[str], cwd: Path = ROOT) -> bool:
+    exe = shutil.which(cmd[0]) or cmd[0]
     print(f"[RUN] {' '.join(cmd)}")
-    return subprocess.run(cmd, cwd=cwd).returncode == 0
+    return subprocess.run([exe, *cmd[1:]], cwd=cwd).returncode == 0
 
 
 def verify_role(role: str) -> int:
