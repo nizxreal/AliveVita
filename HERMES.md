@@ -11,12 +11,12 @@ Repo: `https://github.com/nizxreal/AliveVita.git` (branch `main`)
 | `flutter` | `lib/`, `assets/`, `test/`, `android/`, `pubspec.yaml` | `android/app/google-services.json` | `flutter analyze --no-fatal-infos && flutter test` |
 | `esp32` | `firmware_esp32_alive/`, `esp_linoplantsystem/` | `firmware_esp32_alive/secrets.h` | Compile di Arduino IDE / cek syntax |
 | `rpi` | `rpi_backend/` | `rpi_backend/.env` | `python3 -m py_compile rpi_backend/*.py && bash -n rpi_backend/run_all.sh` |
-| `root` (semua) | `HERMES.md`, `CHANGELOG.md`, `setup.py`, `RENCANA_2ESP.md`, `BOOKMARK.md` | `secrets.enc` | — |
+| `root` (semua) | `HERMES.md`, `CHANGELOG.md`, `setup.py`, `RENCANA_2ESP.md`, `BOOKMARK.md` | — | — |
 
 Aturan anti-konflik:
 - Root file (`HERMES.md`, `CHANGELOG.md`, `setup.py`, `RENCANA_2ESP.md`, `.gitignore`) selalu di-clone oleh semua role.
 - Tim hanya mengedit folder sesuai role-nya (kecuali `HERMES.md` & `CHANGELOG.md` saat push).
-- Jalankan `python3 setup.py --role <esp32|flutter|rpi|all>` (atau `python3 setup.py` lalu pilih role) setelah clone untuk menyimpan `.alive_role`, menyaring folder via sparse-checkout, membuka secret, dan menyiapkan environment khusus role tersebut.
+- Jalankan `python3 setup.py --role <esp32|flutter|rpi|all>` (atau `python3 setup.py` lalu pilih role) setelah clone untuk menyimpan `.alive_role`, menyaring folder via sparse-checkout, dan menyiapkan environment khusus role tersebut.
 - Cek kelolosan komponen kapan saja dengan `python3 setup.py --verify`.
 
 ## 2. Kondisi & Persentase Progres Kode (Update Terakhir: 2026-12-02)
