@@ -38,6 +38,8 @@ wifi_credentials.json
 **/wifi_credentials.json
 __pycache__/
 **/__pycache__/
+.venv/
+**/.venv/
 
 # Flutter/Dart/Pub related
 **/doc/api/
