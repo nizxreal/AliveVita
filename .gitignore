@@ -40,6 +40,7 @@ __pycache__/
 **/__pycache__/
 .venv/
 **/.venv/
+.alive_role
 
 # Flutter/Dart/Pub related
 **/doc/api/

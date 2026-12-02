@@ -16,7 +16,8 @@ Repo: `https://github.com/nizxreal/AliveVita.git` (branch `main`)
 Aturan anti-konflik:
 - Root file (`HERMES.md`, `CHANGELOG.md`, `setup.py`, `RENCANA_2ESP.md`, `.gitignore`) selalu di-clone oleh semua role.
 - Tim hanya mengedit folder sesuai role-nya (kecuali `HERMES.md` & `CHANGELOG.md` saat push).
-- Jalankan `python3 setup.py --role <esp32|flutter|rpi|all>` setelah clone untuk membuka secret dan menyiapkan environment khusus role tersebut.
+- Jalankan `python3 setup.py --role <esp32|flutter|rpi|all>` (atau `python3 setup.py` lalu pilih role) setelah clone untuk menyimpan `.alive_role`, menyaring folder via sparse-checkout, membuka secret, dan menyiapkan environment khusus role tersebut.
+- Cek kelolosan komponen kapan saja dengan `python3 setup.py --verify`.
 
 ## 2. Kondisi & Persentase Progres Kode (Update Terakhir: 2026-12-02)
 

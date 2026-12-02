@@ -26,6 +26,12 @@ ROLE_SECRETS = {
     "esp32": ["firmware_esp32_alive/secrets.h"],
     "flutter": ["android/app/google-services.json"],
 }
+ROLE_SPARSE = {
+    "esp32": ["/*", "!/*/", "/firmware_esp32_alive/", "/esp_linoplantsystem/"],
+    "rpi": ["/*", "!/*/", "/rpi_backend/"],
+    "flutter": ["/*", "!/*/", "/lib/", "/assets/", "/test/", "/android/"],
+}
+ROLE_FILE = ROOT / ".alive_role"
 
 
 def _derive_keys(password: str, salt: bytes) -> tuple[bytes, bytes]:
@@ -99,6 +105,35 @@ def run(cmd: list[str], cwd: Path = ROOT) -> bool:
     return subprocess.run(cmd, cwd=cwd).returncode == 0
 
 
+def verify_role(role: str) -> int:
+    print(f"=== Verifikasi Role: {role} ===")
+    ok = True
+    if role in ("all", "flutter"):
+        if shutil.which("flutter"):
+            ok = run(["flutter", "analyze", "--no-fatal-infos"]) and run(["flutter", "test"]) and ok
+        else:
+            print("[ERROR] Flutter SDK tidak ditemukan.")
+            ok = False
+    if role in ("all", "rpi"):
+        py_files = [str(p) for p in (ROOT / "rpi_backend").glob("*.py")]
+        if py_files:
+            ok = run([sys.executable, "-m", "py_compile", *py_files]) and ok
+        sh_file = ROOT / "rpi_backend/run_all.sh"
+        if sh_file.exists() and shutil.which("bash"):
+            ok = run(["bash", "-n", str(sh_file)]) and ok
+    if role in ("all", "esp32"):
+        ino = ROOT / "firmware_esp32_alive/firmware_esp32_alive.ino"
+        sec = ROOT / "firmware_esp32_alive/secrets.h"
+        if not ino.exists():
+            print(f"[ERROR] Tidak ditemukan: {ino}")
+            ok = False
+        elif not sec.exists():
+            print("[WARN] secrets.h belum ada; jalankan setup.py atau salin secrets.h.example")
+        else:
+            print(f"[OK] ESP32 siap ({ino.name} + secrets.h)")
+    return 0 if ok else 1
+
+
 def main() -> None:
     if "--pack" in sys.argv:
         pw1 = getpass.getpass("Buat password brankas tim: ")
@@ -110,15 +145,35 @@ def main() -> None:
         print(f"[OK] {count} file secret dikunci ke {VAULT_FILE.name}.")
         return
 
-    role = "all"
+    check_only = "--check" in sys.argv
+    role = None
     if "--role" in sys.argv:
         idx = sys.argv.index("--role")
         if idx + 1 >= len(sys.argv) or sys.argv[idx + 1] not in ROLE_SECRETS:
             print("[ERROR] Role valid: all, esp32, flutter, rpi")
             sys.exit(1)
         role = sys.argv[idx + 1]
+    elif ROLE_FILE.exists():
+        saved = ROLE_FILE.read_text(encoding="utf-8").strip()
+        if saved in ROLE_SECRETS:
+            role = saved
 
-    check_only = "--check" in sys.argv
+    if "--verify" in sys.argv:
+        sys.exit(verify_role(role or "all"))
+
+    if role is None:
+        if check_only:
+            role = "all"
+        else:
+            choice = input("Pilih role (esp32 / flutter / rpi / all) [all]: ").strip().lower()
+            role = choice if choice in ROLE_SECRETS else "all"
+
+    if not check_only:
+        ROLE_FILE.write_text(role + "\n", encoding="utf-8")
+        if role in ROLE_SPARSE and (ROOT / ".git").exists():
+            run(["git", "sparse-checkout", "init", "--no-cone"])
+            run(["git", "sparse-checkout", "set", *ROLE_SPARSE[role]])
+
     print(f"=== ALIVE Monorepo Setup (role={role}) ===")
 
     if VAULT_FILE.exists() and not check_only:
