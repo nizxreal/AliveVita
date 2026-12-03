@@ -2,6 +2,9 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-03] - [esp32/docs] Sinkronkan checklist bagian 6 RENCANA_2ESP.md dengan pinout final
+- Memperbaiki konflik pin lama di checklist ESP1/ESP2 `RENCANA_2ESP.md` agar konsisten: LDR GPIO 32 (`/sips/sensors/light/intensity`), PO Water Level GPIO 34 (`/sips/sensors/water/level`), Solenoid GPIO 17, Drainase GPIO 5/21 & LS GPIO 13/12.
+
 ## [2026-12-03] - [flutter] Tambah UI sensor LDR & Water Level + kontrol manual Solenoid & Drainase
 - `lib/firebase_service.dart`:
   - Tambah parsing `/sips/sensors/light/intensity` (LDR GPIO 32) dan `/sips/sensors/water/level` (Water Level PO GPIO 34) dengan nilai random simulasi sementara jika key belum dikirim ESP1 (`TODO(firebase-path)`).

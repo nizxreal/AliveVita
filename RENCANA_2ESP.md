@@ -121,19 +121,19 @@ State: UNKNOWN, CLOSED, OPENING, OPEN, CLOSING, ERROR
 
 ### ESP1 Firmware (baru)
 - [ ] Sketch baru: sensor-only, kirim 1x PATCH `/sips/sensors.json`
-- [ ] LDR analog read (GPIO 34) + averaging
-- [ ] DHT22 (GPIO 4)
-- [ ] pH Air analog (GPIO 35) + kalibrasi
-- [ ] Soil 7-in-1 RS485 (GPIO 16/17/5)
+- [ ] LDR analog read (GPIO 32) + averaging -> `/sips/sensors/light/intensity`
+- [ ] DHT22 (GPIO 4) -> `/sips/sensors/air/{temperature,humidity}`
+- [ ] Pin PO Water Level (GPIO 34, ADC1) -> `/sips/sensors/water/level` (atau `water/ph` jika modul pH)
+- [ ] Soil 7-in-1 RS485 (RO=16, DI=17, DE/RE=5) -> `/sips/sensors/soil/*`
 - [ ] Non-blocking WiFi, TLS reuse, fail counter
 
 ### ESP2 Firmware (baru)
 - [ ] Sketch baru: actuator-only
 - [ ] Baca /master tiap 3 detik
-- [ ] Mode AUTO: baca /sips/sensors, histeresis Water Pump & Mist Pump
+- [ ] Mode AUTO: baca /sips/sensors, histeresis Water Pump (GPIO 18) & Mist Maker (GPIO 19)
 - [ ] Mode MANUAL: baca /sips/actuators, terapkan semua relay
-- [ ] Drainase state machine (Relay A/B, LS A/B, timeout 10s, interlock)
-- [ ] Isi Air solenoid relay
+- [ ] Drainase state machine (Relay A=GPIO 5, Relay B=GPIO 21, LS A=GPIO 13, LS B=GPIO 12, timeout 10s, interlock)
+- [ ] Isi Air solenoid relay (GPIO 17, manual only)
 - [ ] Fail-safe: matikan pompa jika WiFi putus > 30s
 - [ ] Upload drain_state ke Firebase saat berubah
 
