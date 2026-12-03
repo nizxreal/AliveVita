@@ -5,8 +5,13 @@ GREETING_WORDS = ("halo", "hai", "hello", "hy", "selamat", "pagi", "siang", "sor
 SENSOR_WORDS = ("status tanaman", "kondisi tanaman", "suhu", "kelembapan", "kelembaban", "ph", "sensor", "data sensor")
 WATER_PUMP_WORDS = ("pompa air", "pompa penyiraman", "siram", "penyiraman")
 MIST_PUMP_WORDS = ("pompa kabut", "pompa pengkabutan", "mist")
-ON_WORDS = ("nyalakan", "hidupkan", "aktifkan", "mulai", "sirami", "siram")
-OFF_WORDS = ("matikan", "hentikan", "stop", "nonaktifkan")
+FILL_VALVE_WORDS = ("isi air", "solenoid", "pengisian air", "kran air")
+DRAIN_WORDS = ("drainase", "kuras", "buang air", "saluran air")
+ON_WORDS = ("nyalakan", "hidupkan", "aktifkan", "mulai", "sirami", "siram", "buka")
+OFF_WORDS = ("matikan", "hentikan", "stop", "nonaktifkan", "tutup")
+DRAIN_OPEN_WORDS = ("buka", "kuras", "buang", "nyalakan", "aktifkan")
+DRAIN_CLOSE_WORDS = ("tutup", "matikan", "nonaktifkan")
+DRAIN_STOP_WORDS = ("stop", "berhenti", "hentikan")
 CHAT_WORDS = (
     "tips", "cara", "kenapa", "mengapa", "sebab", "pupuk", "hama", "penyakit",
     "cabai", "tomat", "selada", "kangkung", "bayam", "obat", "tanya", "chat",
@@ -27,14 +32,14 @@ CHAT_WORDS = (
     "beda", "perbedaan", "robot", "manusia", "kopi", "boba", "curhat",
     "galau", "cemberut", "gebetan"
 )
-ACTUATOR_QUERY_WORDS = ("aktuator", "pompa")
-PLANT_CONTEXT_WORDS = ("tanaman", "sensor", "suhu", "kelembapan", "ph", "pompa", "siram", "air", "kabut")
+ACTUATOR_QUERY_WORDS = ("aktuator", "pompa", "status", "kondisi", "cek")
+PLANT_CONTEXT_WORDS = ("tanaman", "sensor", "suhu", "kelembapan", "ph", "pompa", "siram", "air", "kabut", "cahaya", "ldr", "drainase", "solenoid")
 UNKNOWN_REPLY = "Bisa ulangi pertanyaannya?"
 
 
 def route_intent(text: str) -> dict:
     t = (text or "").lower().strip()
-    if any(w in t for w in STOP_WORDS):
+    if any(w in t for w in STOP_WORDS) and not any(w in t for w in PLANT_CONTEXT_WORDS):
         return {"type": "exit"}
 
     # Prioritas: sapaan/obrolan umum tanpa konteks tanaman -> ke Gemini
@@ -45,13 +50,22 @@ def route_intent(text: str) -> dict:
     if any(w in t for w in SENSOR_WORDS):
         return {"type": "sensor"}
 
-    for pump, words in (("water", WATER_PUMP_WORDS), ("mist", MIST_PUMP_WORDS)):
+    if any(w in t for w in DRAIN_WORDS):
+        if any(w in t for w in DRAIN_STOP_WORDS):
+            return {"type": "drain", "cmd": "stop"}
+        if any(w in t for w in DRAIN_OPEN_WORDS):
+            return {"type": "drain", "cmd": "open"}
+        if any(w in t for w in DRAIN_CLOSE_WORDS):
+            return {"type": "drain", "cmd": "close"}
+        return {"type": "drain_status"}
+
+    for target, words in (("water", WATER_PUMP_WORDS), ("mist", MIST_PUMP_WORDS), ("fill", FILL_VALVE_WORDS)):
         if any(w in t for w in words):
             state = True if any(w in t for w in ON_WORDS) else False if any(w in t for w in OFF_WORDS) else None
             if state is not None:
-                return {"type": "actuator", "target": pump, "state": state}
+                return {"type": "actuator", "target": target, "state": state}
             if any(w in t for w in ACTUATOR_QUERY_WORDS):
-                return {"type": "actuator_status", "target": pump}
+                return {"type": "actuator_status", "target": target}
 
     if any(w in t for w in CHAT_WORDS):
         return {"type": "chat", "query": t}
@@ -65,9 +79,17 @@ def local_answer(intent: dict, db) -> str | None:
         from firebase_client import describe_sensors
         return describe_sensors(db.get_sensors())
     if kind == "actuator_status":
-        value = db.get_actuators().get(f"{intent['target']}_pump")
+        target = intent["target"]
+        act = db.get_actuators()
+        if target == "fill":
+            value = act.get("fill_valve")
+            return f"Solenoid pengisian air sekarang {'aktif' if value else 'mati'}."
+        value = act.get(f"{target}_pump")
         state = "aktif" if value else "mati"
-        return f"Pompa {intent['target']} sekarang {state}."
+        return f"Pompa {target} sekarang {state}."
+    if kind == "drain_status":
+        state = db.get_drain_state()
+        return f"Status drainase sekarang {state}."
     if kind == "chat":
         q = intent["query"]
         # Perawatan dasar & kondisi tanaman
@@ -110,7 +132,7 @@ def local_answer(intent: dict, db) -> str | None:
 
         # Pertanyaan OOT & Nyeleneh
         if "robot atau manusia" in q or "siapa kamu" in q:
-            return "Aku asisten virtual smile. Bukan manusia, tapi aku peduli sama tanamanmu lebih dari mantanmu."
+            return "Aku asisten virtual ALIVE. Bukan manusia, tapi aku peduli sama tanamanmu lebih dari mantanmu."
         if "kopi" in q or "boba" in q or "teh" in q:
             return "Jangan siram pakai kopi atau boba, tanaman butuh air bersih. Nanti tanamannya insomnia dan dikerubungi semut."
         if "curhat" in q or "galau" in q:

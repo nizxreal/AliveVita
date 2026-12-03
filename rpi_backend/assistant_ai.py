@@ -256,9 +256,22 @@ async def main():
                 if intent["target"] == "water":
                     await asyncio.to_thread(db.set_water_pump, intent["state"])
                     await speak("Pompa air penyiraman dinyalakan." if intent["state"] else "Pompa air penyiraman dimatikan.")
+                elif intent["target"] == "fill":
+                    await asyncio.to_thread(db.set_fill_valve, intent["state"])
+                    await speak("Solenoid pengisian air dibuka." if intent["state"] else "Solenoid pengisian air ditutup.")
                 else:
                     await asyncio.to_thread(db.set_mist_pump, intent["state"])
                     await speak("Pompa pengkabutan diaktifkan." if intent["state"] else "Pompa pengkabutan dimatikan.")
+
+            elif intent["type"] == "drain":
+                cmd = intent["cmd"]
+                await asyncio.to_thread(db.set_drain_cmd, cmd)
+                if cmd == "open":
+                    await speak("Perintah buka drainase dikirim.")
+                elif cmd == "close":
+                    await speak("Perintah tutup drainase dikirim.")
+                else:
+                    await speak("Perintah hentikan drainase dikirim.")
 
             elif intent["type"] == "sensor":
                 sensors = await asyncio.to_thread(db.get_sensors)

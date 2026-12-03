@@ -2,6 +2,11 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-03] - [rpi] Tambah intent suara Solenoid & Drainase, tampilan LDR, dan rebranding ALIVE
+- `rpi_backend/intent.py` & `rpi_backend/assistant_ai.py`: tambah perintah suara untuk Solenoid Pengisian Air (`fill_valve`) dan Drainase (`drain_cmd`: `open`/`close`/`stop` + `drain_state`).
+- `rpi_backend/display_ekspresi_pygame.py`: baca & tampilkan nilai sensor cahaya `LDR` (`/sips/sensors/light/intensity`) di panel indikator.
+- `rpi_backend/llm_client.py` & `rpi_backend/intent.py`: rebrand nama asisten dari `smile` ke `ALIVE`.
+
 ## [2026-12-03] - [esp32/flutter/rpi] Tetapkan GPIO 34 sebagai pH Air (/sips/sensors/water/ph)
 - Konfirmasi pin `PO` GPIO 34 di ESP1 sebagai **pH Air** (`/sips/sensors/water/ph`) di `RENCANA_2ESP.md`, `HERMES.md`, `lib/firebase_config.dart`, `lib/firebase_service.dart`, `lib/main.dart`, dan `rpi_backend/firebase_client.py`.
 - Menghapus placeholder `water_level` dari kontrak global agar tidak membingungkan; sensor baru ESP1 adalah LDR (GPIO 32 -> `/sips/sensors/light/intensity`) dan pH Air (GPIO 34 -> `/sips/sensors/water/ph`).

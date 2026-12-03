@@ -209,13 +209,15 @@ class FirebaseSync:
                 air = s.get('air', {})
                 soil = s.get('soil', {})
                 water = s.get('water', {})
+                light = s.get('light', {})
                 with self.lock:
                     self.sensors = {
                         't': float(air.get('temperature', s.get('temperature', 0))),
                         'h': float(air.get('humidity', s.get('humidity', 0))),
                         'sm': float(soil.get('moisture', s.get('soil_moisture', 0))),
                         'ph': float(soil.get('ph', s.get('soil_ph', 0))),
-                        'wph': float(water.get('ph', s.get('water_ph', 7.0)))
+                        'wph': float(water.get('ph', s.get('water_ph', 7.0))),
+                        'ldr': float(light.get('intensity', s.get('light_intensity', 0)))
                     }
                     score = ((25 if 20 <= self.sensors['t'] <= 32 else 0) + (25 if 50 <= self.sensors['h'] <= 85 else 0) +
                              (25 if self.sensors['sm'] >= 40 else 0) + (25 if 5.5 <= self.sensors['ph'] <= 7.5 else 0))
@@ -436,10 +438,17 @@ def main():
         screen.blit(st_surf, st_surf.get_rect(center=(WIDTH // 2, 425)))
         
         # Indicator bar
-        pygame.draw.rect(screen, PANEL_COLOR, (70, 480, 884, 80), border_radius=12)
-        txts = [f"Suhu: {s['t']:.1f}°C", f"Hum: {s['h']:.0f}%", f"Tanah: {s['sm']:.0f}%", f"pH Tnh: {s['ph']:.1f}", f"pH Air: {s.get('wph', 7.0):.1f}"]
+        pygame.draw.rect(screen, PANEL_COLOR, (50, 480, 924, 80), border_radius=12)
+        txts = [
+            f"Suhu: {s['t']:.1f}°C",
+            f"Hum: {s['h']:.0f}%",
+            f"Tanah: {s['sm']:.0f}%",
+            f"pH Tnh: {s['ph']:.1f}",
+            f"pH Air: {s.get('wph', 7.0):.1f}",
+            f"LDR: {s.get('ldr', 0):.0f}",
+        ]
         for i, t in enumerate(txts):
-            screen.blit(f_sensor.render(t, True, (40, 40, 40)), (95 + i * 172, 505))
+            screen.blit(f_sensor.render(t, True, (40, 40, 40)), (68 + i * 150, 505))
 
         # Dropdown Menu (6 items)
         if menu_open:
