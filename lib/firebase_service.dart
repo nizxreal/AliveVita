@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:firebase_database/firebase_database.dart';
 import 'firebase_config.dart';
 
@@ -68,6 +69,18 @@ class FirebaseService {
   /// Toggle mist pump on/off from the app.
   Future<void> setMistPump(bool value) async {
     await _db.child('${FirebaseConfig.actuatorsPath}/mist_pump').set(value);
+  }
+
+  /// Toggle solenoid pengisian air on/off (MANUAL ONLY - GPIO 17 ESP2).
+  // TODO(firebase-path): Sinkronkan dengan ESP2 saat upgrade -> /sips/actuators/fill_valve
+  Future<void> setFillValve(bool value) async {
+    await _db.child('${FirebaseConfig.actuatorsPath}/fill_valve').set(value);
+  }
+
+  /// Send drainase command: 'open' | 'close' | 'stop' (MANUAL ONLY - GPIO 5/21 ESP2).
+  // TODO(firebase-path): Sinkronkan dengan ESP2 saat upgrade -> /sips/actuators/drain_cmd
+  Future<void> setDrainCmd(String cmd) async {
+    await _db.child('${FirebaseConfig.actuatorsPath}/drain_cmd').set(cmd);
   }
 
   // ─── Schedule Sync Methods ────────────────────────────────────────
@@ -140,11 +153,17 @@ class FirebaseService {
 /// Capacitive Soil Moisture Sensor → soil_moisture (0-100%)
 /// pH Sensor → soil_ph (0-14)
 class SensorData {
+  static final Random _rng = Random();
+
   final double temperature;   // °C from DHT22
   final double humidity;      // % from DHT22
   final double soilMoisture;  // % from RS485 / capacitive sensor
   final double soilPh;        // pH value from soil sensor
   final double waterPh;       // pH value from water pH sensor (/sips/sensors/water/ph)
+  final double lightIntensity; // LDR (0-4095) from ESP1 GPIO 32
+  final double waterLevel;    // Water level (%) from ESP1 GPIO 34
+  final bool isLightSimulated;
+  final bool isWaterLevelSimulated;
 
   const SensorData({
     this.temperature = 0.0,
@@ -152,13 +171,18 @@ class SensorData {
     this.soilMoisture = 0.0,
     this.soilPh = 7.0,
     this.waterPh = 7.0,
+    this.lightIntensity = 0.0,
+    this.waterLevel = 0.0,
+    this.isLightSimulated = true,
+    this.isWaterLevelSimulated = true,
   });
 
   factory SensorData.fromMap(Map<dynamic, dynamic> map) {
-    // Dukung struktur nested ESP32 (/sensors/air, /sensors/soil, /sensors/water) atau flat
+    // Dukung struktur nested ESP32 (/sensors/air, /sensors/soil, /sensors/water, /sensors/light) atau flat
     final air = map['air'] is Map ? map['air'] as Map : null;
     final soil = map['soil'] is Map ? map['soil'] as Map : null;
     final water = map['water'] is Map ? map['water'] as Map : null;
+    final light = map['light'] is Map ? map['light'] as Map : null;
 
     final tempVal = air != null ? air['temperature'] : map['temperature'];
     final humVal = air != null ? air['humidity'] : map['humidity'];
@@ -166,12 +190,30 @@ class SensorData {
     final phVal = soil != null ? (soil['ph'] ?? soil['soil_ph']) : map['soil_ph'];
     final waterPhVal = water != null ? water['ph'] : map['water_ph'];
 
+    // TODO(firebase-path): Path final ESP1 LDR -> /sips/sensors/light/intensity
+    final rawLight = light != null ? light['intensity'] : map['light_intensity'];
+    final hasLight = rawLight != null;
+    final lightVal = hasLight
+        ? _toDouble(rawLight)
+        : (1200 + _rng.nextInt(1800)).toDouble(); // Random simulasi sebelum ESP1 upgrade
+
+    // TODO(firebase-path): Path final ESP1 Water Level (PO GPIO 34) -> /sips/sensors/water/level
+    final rawWaterLevel = water != null ? water['level'] : map['water_level'];
+    final hasWaterLevel = rawWaterLevel != null;
+    final waterLevelVal = hasWaterLevel
+        ? _toDouble(rawWaterLevel)
+        : (55 + _rng.nextInt(31)).toDouble(); // Random simulasi sebelum ESP1 upgrade
+
     return SensorData(
       temperature: _toDouble(tempVal),
       humidity: _toDouble(humVal),
       soilMoisture: _toDouble(moistVal),
       soilPh: _toDouble(phVal, fallback: 7.0),
       waterPh: _toDouble(waterPhVal, fallback: 7.0),
+      lightIntensity: lightVal,
+      waterLevel: waterLevelVal,
+      isLightSimulated: !hasLight,
+      isWaterLevelSimulated: !hasWaterLevel,
     );
   }
 
@@ -189,22 +231,37 @@ class SensorData {
 
 /// Actuator state model matching the Firebase RTDB structure.
 ///
-/// Firebase path: alive/actuators/
-/// water_pump → bool (true = ON, false = OFF)
-/// mist_pump  → bool (true = ON, false = OFF)
+/// Firebase path: sips/actuators/
+/// water_pump  → bool (true = ON, false = OFF)
+/// mist_pump   → bool (true = ON, false = OFF)
+/// fill_valve  → bool (true = ON, false = OFF) [ESP2 GPIO 17]
+/// drain_cmd   → String ("open" / "close" / "stop") [ESP2 GPIO 5/21]
+/// drain_state → String ("unknown" / "closed" / "opening" / "open" / "closing" / "error")
 class ActuatorData {
   final bool waterPump;
   final bool mistPump;
+  final bool fillValve;
+  final String drainCmd;
+  final String drainState;
 
   const ActuatorData({
     this.waterPump = false,
     this.mistPump = false,
+    this.fillValve = false,
+    this.drainCmd = 'stop',
+    this.drainState = 'unknown',
   });
 
   factory ActuatorData.fromMap(Map<dynamic, dynamic> map) {
     return ActuatorData(
       waterPump: map['water_pump'] == true,
       mistPump: map['mist_pump'] == true,
+      // TODO(firebase-path): Path final ESP2 -> /sips/actuators/fill_valve
+      fillValve: map['fill_valve'] == true,
+      // TODO(firebase-path): Path final ESP2 -> /sips/actuators/drain_cmd
+      drainCmd: (map['drain_cmd'] ?? 'stop').toString(),
+      // TODO(firebase-path): Path final ESP2 -> /sips/actuators/drain_state
+      drainState: (map['drain_state'] ?? 'unknown').toString(),
     );
   }
 }

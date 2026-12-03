@@ -64,12 +64,16 @@ class SchedulePage extends StatefulWidget {
   final FirebaseService firebaseService;
   final bool waterPumpActive;
   final bool mistPumpActive;
+  final bool fillValveActive;
+  final String drainState;
 
   const SchedulePage({
     super.key,
     required this.firebaseService,
     required this.waterPumpActive,
     required this.mistPumpActive,
+    this.fillValveActive = false,
+    this.drainState = 'unknown',
   });
 
   @override
@@ -406,6 +410,20 @@ class _SchedulePageState extends State<SchedulePage> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 12),
+                  // TODO(firebase-path): Aktuator baru ESP2 (Solenoid Isi Air & Drainase)
+                  _buildPumpControlCard(
+                    title: 'Solenoid Isi Air',
+                    subtitle: 'GPIO 17 • Manual Only (Path: /sips/actuators/fill_valve)',
+                    isActive: widget.fillValveActive,
+                    icon: Icons.water_drop_outlined,
+                    color: const Color(0xFF1E88E5),
+                    onToggle: (val) {
+                      widget.firebaseService.setFillValve(val);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  _buildDrainControlCard(),
 
                   const SizedBox(height: 28),
 
@@ -650,6 +668,138 @@ class _SchedulePageState extends State<SchedulePage> {
           Text(
             subtitle,
             style: TextStyle(fontSize: 10, color: Colors.grey.shade500),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // TODO(firebase-path): Kontrol manual Drainase ESP2 (/sips/actuators/drain_cmd & drain_state)
+  Widget _buildDrainControlCard() {
+    final state = widget.drainState.toUpperCase();
+    final Color stateColor;
+    switch (widget.drainState.toLowerCase()) {
+      case 'open':
+        stateColor = const Color(0xFF2E7D32);
+        break;
+      case 'closed':
+        stateColor = const Color(0xFF1E88E5);
+        break;
+      case 'opening':
+      case 'closing':
+        stateColor = const Color(0xFFFF9800);
+        break;
+      case 'error':
+        stateColor = const Color(0xFFE53935);
+        break;
+      default:
+        stateColor = Colors.grey;
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.grey.shade300),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Row(
+                children: [
+                  CircleAvatar(
+                    backgroundColor: Color(0xFF7B1030),
+                    child: Icon(Icons.sync_alt, color: Colors.white),
+                  ),
+                  SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Drainase Motor DC',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF7B1030),
+                        ),
+                      ),
+                      Text(
+                        'GPIO 5/21 • LS A:13 LS B:12',
+                        style: TextStyle(fontSize: 10, color: Colors.grey),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: stateColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  state,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: stateColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  icon: const Icon(Icons.arrow_upward, size: 16),
+                  label: const Text('BUKA'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2E7D32),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                  onPressed: () => widget.firebaseService.setDrainCmd('open'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.stop, size: 16),
+                  label: const Text('STOP'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF7B1030),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                  onPressed: () => widget.firebaseService.setDrainCmd('stop'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton.icon(
+                  icon: const Icon(Icons.arrow_downward, size: 16),
+                  label: const Text('TUTUP'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF1E88E5),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                  onPressed: () => widget.firebaseService.setDrainCmd('close'),
+                ),
+              ),
+            ],
           ),
         ],
       ),

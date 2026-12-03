@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'loginscreen.dart';
@@ -53,10 +54,17 @@ class _MainPageState extends State<MainPage> {
   double airHumidity = 0.0;    // % from DHT22
   double soilPh = 7.0;         // pH from soil sensor
   double waterPh = 7.0;        // pH from water sensor
+  // TODO(firebase-path): Nilai random sementara sampai ESP1 mengirim /sips/sensors/light/intensity & /sips/sensors/water/level
+  double lightIntensity = (1200 + Random().nextInt(1800)).toDouble();
+  double waterLevel = (55 + Random().nextInt(31)).toDouble();
+  bool isLightSimulated = true;
+  bool isWaterLevelSimulated = true;
 
   // Actuator states from Firebase
   bool waterPumpReady = false;
   bool mistPumpReady = false;
+  bool fillValveReady = false;
+  String drainState = 'unknown';
 
   // Connection status
   bool _isConnected = false;
@@ -77,6 +85,10 @@ class _MainPageState extends State<MainPage> {
         soilMoisture = data.soilMoisture;
         soilPh = data.soilPh;
         waterPh = data.waterPh;
+        lightIntensity = data.lightIntensity;
+        waterLevel = data.waterLevel;
+        isLightSimulated = data.isLightSimulated;
+        isWaterLevelSimulated = data.isWaterLevelSimulated;
         _isConnected = true;
       });
     }, onError: (e) {
@@ -89,6 +101,8 @@ class _MainPageState extends State<MainPage> {
       setState(() {
         waterPumpReady = data.waterPump;
         mistPumpReady = data.mistPump;
+        fillValveReady = data.fillValve;
+        drainState = data.drainState;
       });
     }, onError: (e) {
       debugPrint('Actuator stream error: $e');
@@ -102,6 +116,8 @@ class _MainPageState extends State<MainPage> {
       'humidity': airHumidity.toStringAsFixed(1),
       'soilPh': soilPh.toStringAsFixed(1),
       'waterPh': waterPh.toStringAsFixed(1),
+      'lightIntensity': lightIntensity.toStringAsFixed(0),
+      'waterLevel': waterLevel.toStringAsFixed(0),
     };
   }
 
@@ -133,6 +149,8 @@ class _MainPageState extends State<MainPage> {
             firebaseService: _firebaseService,
             waterPumpActive: waterPumpReady,
             mistPumpActive: mistPumpReady,
+            fillValveActive: fillValveReady,
+            drainState: drainState,
           ),
           const NotesPage(),
           ProfilePage(
@@ -338,6 +356,26 @@ class _MainPageState extends State<MainPage> {
                       ? 'Balanced'
                       : (waterPh < 6.0 ? 'Acidic' : 'Alkaline'),
                 ),
+                // TODO(firebase-path): ESP1 LDR GPIO 32 -> /sips/sensors/light/intensity
+                _buildSensorCard(
+                  title: isLightSimulated ? 'Cahaya LDR (Sim)' : 'Cahaya (LDR)',
+                  value: '${lightIntensity.toStringAsFixed(0)} lx',
+                  icon: Icons.wb_sunny_outlined,
+                  color: const Color(0xFFFFB300),
+                  status: lightIntensity >= 2000
+                      ? 'Terang'
+                      : (lightIntensity >= 800 ? 'Cukup' : 'Redup'),
+                ),
+                // TODO(firebase-path): ESP1 Water Level PO GPIO 34 -> /sips/sensors/water/level
+                _buildSensorCard(
+                  title: isWaterLevelSimulated ? 'Water Level (Sim)' : 'Water Level',
+                  value: '${waterLevel.toStringAsFixed(0)}%',
+                  icon: Icons.waves,
+                  color: const Color(0xFF1E88E5),
+                  status: waterLevel >= 75
+                      ? 'Penuh'
+                      : (waterLevel >= 35 ? 'Aman' : 'Rendah'),
+                ),
               ],
             ),
 
@@ -380,10 +418,10 @@ class _MainPageState extends State<MainPage> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Water: ${waterPumpReady ? "ON" : "OFF"} • Mist: ${mistPumpReady ? "ON" : "OFF"} (Atur di Menu Jadwal)',
+                              'Water: ${waterPumpReady ? "ON" : "OFF"} • Mist: ${mistPumpReady ? "ON" : "OFF"} • Isi: ${fillValveReady ? "ON" : "OFF"} • Drain: ${drainState.toUpperCase()}',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: (waterPumpReady || mistPumpReady)
+                                color: (waterPumpReady || mistPumpReady || fillValveReady)
                                     ? const Color(0xFF7B1030)
                                     : Colors.grey.shade600,
                                 fontWeight: FontWeight.w600,

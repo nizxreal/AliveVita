@@ -2,6 +2,14 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-03] - [flutter] Tambah UI sensor LDR & Water Level + kontrol manual Solenoid & Drainase
+- `lib/firebase_service.dart`:
+  - Tambah parsing `/sips/sensors/light/intensity` (LDR GPIO 32) dan `/sips/sensors/water/level` (Water Level PO GPIO 34) dengan nilai random simulasi sementara jika key belum dikirim ESP1 (`TODO(firebase-path)`).
+  - Tambah model & method kontrol aktuator ESP2: `/sips/actuators/fill_valve` (`setFillValve`), `/sips/actuators/drain_cmd` (`setDrainCmd`: `open`/`close`/`stop`), dan `/sips/actuators/drain_state`.
+- `lib/main.dart`: tampilkan kartu **Cahaya LDR (Sim)** dan **Water Level (Sim)** di Dashboard serta status Fill & Drain di banner aktuator.
+- `lib/schedule_page.dart`: tambah tombol manual **Solenoid Isi Air (GPIO 17)** dan kontrol **Drainase Motor DC (GPIO 5/21)** dengan tombol BUKA / STOP / TUTUP + badge `drain_state`.
+- `HERMES.md`: kunci kontrak path Firebase RTDB untuk sensor & aktuator 2-ESP32.
+
 ## [2026-12-03] - [esp32/docs] Update pinout arsitektur 2 ESP32 di RENCANA_2ESP.md
 - Menetapkan pinout final **ESP1 (Sensor Node)**: DHT22 (GPIO 4), RS485 Soil 7-in-1 (RO=16, DI=17, DE/RE=5), LDR (GPIO 32), dan PO pH/Water Level (GPIO 34, menunggu konfirmasi akhir).
 - Menetapkan pinout final **ESP2 (Actuator Node)**: Water Pump (GPIO 18), Mist Maker (GPIO 19), Solenoid Pengisian Air (GPIO 17), Relay Drainase OPEN/CLOSE (GPIO 5 / GPIO 21), Limit Switch A/B (GPIO 13 / GPIO 12).
