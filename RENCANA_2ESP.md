@@ -13,7 +13,7 @@ Tugas: baca semua sensor, kirim 1x PATCH ke `/sips/sensors.json` tiap 5 detik.
 |---|--------|-----|---------|
 | 1 | DHT22 (suhu & kelembapan udara) | GPIO 4 | OUT DATA DHT22, library DHT |
 | 2 | 7-in-1 Soil (RS485->TTL) | RO=16, DI=17, DE/RE=5 | ModbusMaster, 4800 baud |
-| 3 | PO (pH Air / Water Level — perlu konfirmasi) | GPIO 34 (ADC1) | Analog input-only, aman saat Wi-Fi aktif |
+| 3 | pH Air (kolam, pin PO modul pH) | GPIO 34 (ADC1) | Analog input-only, aman saat Wi-Fi aktif -> `/sips/sensors/water/ph` |
 | 4 | LDR (cahaya) | GPIO 32 (ADC1) | Analog, kirim nilai intensitas (0-4095) |
 
 ESP1 TIDAK mengontrol aktuator apapun. Hanya kirim data.
@@ -123,7 +123,7 @@ State: UNKNOWN, CLOSED, OPENING, OPEN, CLOSING, ERROR
 - [ ] Sketch baru: sensor-only, kirim 1x PATCH `/sips/sensors.json`
 - [ ] LDR analog read (GPIO 32) + averaging -> `/sips/sensors/light/intensity`
 - [ ] DHT22 (GPIO 4) -> `/sips/sensors/air/{temperature,humidity}`
-- [ ] Pin PO Water Level (GPIO 34, ADC1) -> `/sips/sensors/water/level` (atau `water/ph` jika modul pH)
+- [ ] pH Air (pin PO, GPIO 34 ADC1) + kalibrasi -> `/sips/sensors/water/ph`
 - [ ] Soil 7-in-1 RS485 (RO=16, DI=17, DE/RE=5) -> `/sips/sensors/soil/*`
 - [ ] Non-blocking WiFi, TLS reuse, fail counter
 
@@ -152,10 +152,9 @@ State: UNKNOWN, CLOSED, OPENING, OPEN, CLOSING, ERROR
 
 ## 7. Pertanyaan Terbuka (Tersisa)
 
-1. Konfirmasi pin GPIO 34 di ESP1: "PO" apakah maksudnya pin `PO` modul sensor pH Air (PH-4502C) atau sensor Water Level?
-2. LDR perlu threshold tertentu untuk notifikasi (misal "terlalu gelap") atau cukup kirim raw value saja?
-3. Isi Air (solenoid) ada safety timeout juga (auto tutup setelah X menit) atau murni manual sampai user matikan?
-4. Sensor ketinggian air di kolam ada rencana ditambah, atau cukup manual isi air?
+1. LDR perlu threshold tertentu untuk notifikasi (misal "terlalu gelap") atau cukup kirim raw value saja?
+2. Isi Air (solenoid) ada safety timeout juga (auto tutup setelah X menit) atau murni manual sampai user matikan?
+3. Sensor ketinggian air di kolam ada rencana ditambah terpisah nanti, atau cukup manual isi air?
 
 ---
 
@@ -168,3 +167,4 @@ State: UNKNOWN, CLOSED, OPENING, OPEN, CLOSING, ERROR
 5. Isi Air (GPIO 17) & Drainase (GPIO 5 & 21) -> MANUAL ONLY. Water/Mist Pump (GPIO 18 & 19) -> AUTO ikut sensor jika master=true. DONE
 6. Fail-safe -> Matikan pompa saat WiFi putus > 30s. Jalan lagi otomatis saat data valid & masih butuh. DONE
 7. Pin assignment ESP1 & ESP2 -> sudah ditetapkan. DONE
+8. GPIO 34 ESP1 (pin PO) -> dikonfirmasi sebagai **pH Air** (`/sips/sensors/water/ph`). DONE

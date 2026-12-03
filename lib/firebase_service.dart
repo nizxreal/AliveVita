@@ -161,9 +161,7 @@ class SensorData {
   final double soilPh;        // pH value from soil sensor
   final double waterPh;       // pH value from water pH sensor (/sips/sensors/water/ph)
   final double lightIntensity; // LDR (0-4095) from ESP1 GPIO 32
-  final double waterLevel;    // Water level (%) from ESP1 GPIO 34
   final bool isLightSimulated;
-  final bool isWaterLevelSimulated;
 
   const SensorData({
     this.temperature = 0.0,
@@ -172,9 +170,7 @@ class SensorData {
     this.soilPh = 7.0,
     this.waterPh = 7.0,
     this.lightIntensity = 0.0,
-    this.waterLevel = 0.0,
     this.isLightSimulated = true,
-    this.isWaterLevelSimulated = true,
   });
 
   factory SensorData.fromMap(Map<dynamic, dynamic> map) {
@@ -190,19 +186,12 @@ class SensorData {
     final phVal = soil != null ? (soil['ph'] ?? soil['soil_ph']) : map['soil_ph'];
     final waterPhVal = water != null ? water['ph'] : map['water_ph'];
 
-    // TODO(firebase-path): Path final ESP1 LDR -> /sips/sensors/light/intensity
+    // TODO(firebase-path): Path final ESP1 LDR (GPIO 32) -> /sips/sensors/light/intensity
     final rawLight = light != null ? light['intensity'] : map['light_intensity'];
     final hasLight = rawLight != null;
     final lightVal = hasLight
         ? _toDouble(rawLight)
         : (1200 + _rng.nextInt(1800)).toDouble(); // Random simulasi sebelum ESP1 upgrade
-
-    // TODO(firebase-path): Path final ESP1 Water Level (PO GPIO 34) -> /sips/sensors/water/level
-    final rawWaterLevel = water != null ? water['level'] : map['water_level'];
-    final hasWaterLevel = rawWaterLevel != null;
-    final waterLevelVal = hasWaterLevel
-        ? _toDouble(rawWaterLevel)
-        : (55 + _rng.nextInt(31)).toDouble(); // Random simulasi sebelum ESP1 upgrade
 
     return SensorData(
       temperature: _toDouble(tempVal),
@@ -211,9 +200,7 @@ class SensorData {
       soilPh: _toDouble(phVal, fallback: 7.0),
       waterPh: _toDouble(waterPhVal, fallback: 7.0),
       lightIntensity: lightVal,
-      waterLevel: waterLevelVal,
       isLightSimulated: !hasLight,
-      isWaterLevelSimulated: !hasWaterLevel,
     );
   }
 

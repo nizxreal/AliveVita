@@ -2,6 +2,10 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-03] - [esp32/flutter/rpi] Tetapkan GPIO 34 sebagai pH Air (/sips/sensors/water/ph)
+- Konfirmasi pin `PO` GPIO 34 di ESP1 sebagai **pH Air** (`/sips/sensors/water/ph`) di `RENCANA_2ESP.md`, `HERMES.md`, `lib/firebase_config.dart`, `lib/firebase_service.dart`, `lib/main.dart`, dan `rpi_backend/firebase_client.py`.
+- Menghapus placeholder `water_level` dari kontrak global agar tidak membingungkan; sensor baru ESP1 adalah LDR (GPIO 32 -> `/sips/sensors/light/intensity`) dan pH Air (GPIO 34 -> `/sips/sensors/water/ph`).
+
 ## [2026-12-03] - [rpi/flutter] Selaraskan path Firebase RTDB global di RPi, Flutter, dan ESP32
 - `rpi_backend/firebase_client.py`: tambah `set_fill_valve()`, `set_drain_cmd()`, `get_drain_state()`, serta parsing `water.level` & `light.intensity` di `describe_sensors()`.
 - `lib/firebase_config.dart`: dokumentasikan struktur JSON RTDB global (`/master`, `/sips/sensors/*`, `/sips/actuators/*`).

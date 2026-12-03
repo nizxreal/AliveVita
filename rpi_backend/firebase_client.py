@@ -133,7 +133,6 @@ SENSOR_LABELS = {
     "soil_moisture": ("kelembapan tanah", "persen"),
     "soil_ph": ("pH tanah", ""),
     "water_ph": ("pH air", ""),
-    "water_level": ("ketinggian air", "persen"),
     "light_intensity": ("intensitas cahaya", "lux"),
 }
 
@@ -143,7 +142,6 @@ RANGES = {
     "soil_moisture": (40, 70),
     "soil_ph": (6.0, 7.0),
     "water_ph": (6.0, 7.5),
-    "water_level": (35, 90),
     "light_intensity": (800, 3500),
 }
 
@@ -165,7 +163,6 @@ def describe_sensors(sensors):
         flat["soil_moisture"] = soil.get("moisture")
         flat["soil_ph"] = soil.get("ph")
         flat["water_ph"] = water.get("ph")
-        flat["water_level"] = water.get("level")
         flat["light_intensity"] = light.get("intensity")
     else:
         flat = sensors

@@ -53,12 +53,10 @@ class _MainPageState extends State<MainPage> {
   double temperature = 0.0;    // °C from DHT22
   double airHumidity = 0.0;    // % from DHT22
   double soilPh = 7.0;         // pH from soil sensor
-  double waterPh = 7.0;        // pH from water sensor
-  // TODO(firebase-path): Nilai random sementara sampai ESP1 mengirim /sips/sensors/light/intensity & /sips/sensors/water/level
+  double waterPh = 7.0;        // pH from water sensor (PO GPIO 34 -> /sips/sensors/water/ph)
+  // TODO(firebase-path): Nilai random sementara sampai ESP1 mengirim /sips/sensors/light/intensity
   double lightIntensity = (1200 + Random().nextInt(1800)).toDouble();
-  double waterLevel = (55 + Random().nextInt(31)).toDouble();
   bool isLightSimulated = true;
-  bool isWaterLevelSimulated = true;
 
   // Actuator states from Firebase
   bool waterPumpReady = false;
@@ -86,9 +84,7 @@ class _MainPageState extends State<MainPage> {
         soilPh = data.soilPh;
         waterPh = data.waterPh;
         lightIntensity = data.lightIntensity;
-        waterLevel = data.waterLevel;
         isLightSimulated = data.isLightSimulated;
-        isWaterLevelSimulated = data.isWaterLevelSimulated;
         _isConnected = true;
       });
     }, onError: (e) {
@@ -117,7 +113,6 @@ class _MainPageState extends State<MainPage> {
       'soilPh': soilPh.toStringAsFixed(1),
       'waterPh': waterPh.toStringAsFixed(1),
       'lightIntensity': lightIntensity.toStringAsFixed(0),
-      'waterLevel': waterLevel.toStringAsFixed(0),
     };
   }
 
@@ -365,16 +360,6 @@ class _MainPageState extends State<MainPage> {
                   status: lightIntensity >= 2000
                       ? 'Terang'
                       : (lightIntensity >= 800 ? 'Cukup' : 'Redup'),
-                ),
-                // TODO(firebase-path): ESP1 Water Level PO GPIO 34 -> /sips/sensors/water/level
-                _buildSensorCard(
-                  title: isWaterLevelSimulated ? 'Water Level (Sim)' : 'Water Level',
-                  value: '${waterLevel.toStringAsFixed(0)}%',
-                  icon: Icons.waves,
-                  color: const Color(0xFF1E88E5),
-                  status: waterLevel >= 75
-                      ? 'Penuh'
-                      : (waterLevel >= 35 ? 'Aman' : 'Rendah'),
                 ),
               ],
             ),

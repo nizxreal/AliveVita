@@ -27,7 +27,7 @@ import 'package:firebase_core/firebase_core.dart';
 ///         "moisture": 75.0, "temperature": 26.0, "ec": 420,
 ///         "ph": 6.5, "nitrogen": 30, "phosphorus": 20, "potassium": 25
 ///       },
-///       "water": { "ph": 7.0, "level": 72.0 },
+///       "water": { "ph": 7.0 },
 ///       "light": { "intensity": 1850 }
 ///     },
 ///     "actuators": {
