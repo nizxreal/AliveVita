@@ -37,12 +37,16 @@ HTTPClient http;
 String databaseBaseUrl;
 
 bool wifiStarted = false;
+bool wifiConnectedNotified = false;
 unsigned long lastWifiAttempt = 0;
 uint8_t consecutiveFails = 0;
 unsigned long lastDhtRead = 0;
 unsigned long lastSoilRead = 0;
 unsigned long lastAnalogRead = 0;
 unsigned long lastPatch = 0;
+bool cycleAirAttempted = false;
+bool cycleSoilAttempted = false;
+bool cycleAnalogAttempted = false;
 
 float airTemperature = 0.0f;
 float airHumidity = 0.0f;
@@ -83,7 +87,15 @@ void beginWiFi() {
 }
 
 void maintainWiFi(unsigned long now) {
-  if (WiFi.status() == WL_CONNECTED) return;
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!wifiConnectedNotified) {
+      wifiConnectedNotified = true;
+      Serial.print("ESP1: Wi-Fi connected, IP: ");
+      Serial.println(WiFi.localIP());
+    }
+    return;
+  }
+  wifiConnectedNotified = false;
   if (!wifiStarted || now - lastWifiAttempt >= WIFI_RETRY_INTERVAL_MS) {
     WiFi.reconnect();
     lastWifiAttempt = now;
@@ -93,6 +105,7 @@ void maintainWiFi(unsigned long now) {
 void readAirSensor() {
   const float humidity = dht.readHumidity();
   const float temperature = dht.readTemperature();
+  cycleAirAttempted = true;
   if (isnan(humidity) || isnan(temperature)) {
     Serial.println("ESP1: DHT22 read failed; retaining last valid sample");
     return;
@@ -100,10 +113,12 @@ void readAirSensor() {
   airHumidity = humidity;
   airTemperature = temperature;
   airValid = true;
+  Serial.printf("ESP1: DHT22 -> Temp: %.2f C, Hum: %.2f %%\n", airTemperature, airHumidity);
 }
 
 void readSoilSensor() {
   const uint8_t result = soilNode.readHoldingRegisters(0x0000, 7);
+  cycleSoilAttempted = true;
   if (result != soilNode.ku8MBSuccess) {
     Serial.printf("ESP1: soil Modbus error %u\n", result);
     return;
@@ -117,6 +132,9 @@ void readSoilSensor() {
   soilPhosphorus = soilNode.getResponseBuffer(5);
   soilPotassium = soilNode.getResponseBuffer(6);
   soilValid = true;
+  Serial.printf("ESP1: Soil -> Moist: %.1f%%, Temp: %.1f C, EC: %.0f, pH: %.1f, NPK: %.0f/%.0f/%.0f\n",
+                soilMoisture, soilTemperature, soilEc, soilPh,
+                soilNitrogen, soilPhosphorus, soilPotassium);
 }
 
 int readAveragedAnalog(int pin) {
@@ -136,6 +154,12 @@ void readAnalogSensors() {
 
   lightIntensity = readAveragedAnalog(LDR_PIN);
   lightValid = true;
+
+  if (!cycleAnalogAttempted) {
+    cycleAnalogAttempted = true;
+    Serial.printf("ESP1: Analog -> Water pH: %.2f (raw %d), LDR: %d\n",
+                  waterPh, rawPh, lightIntensity);
+  }
 }
 
 void appendSensorJson(String& json, bool& hasPrevious, const char* key, const String& value) {
@@ -223,6 +247,7 @@ bool patchSensorData(const String& payload) {
   const bool ok = status == HTTP_CODE_OK;
   if (ok) {
     consecutiveFails = 0;
+    Serial.println("ESP1: sensor PATCH OK");
   } else {
     ++consecutiveFails;
     Serial.printf("ESP1: sensor PATCH failed, HTTP %d\n", status);
@@ -261,6 +286,33 @@ void setup() {
   lastPatch = now;
 }
 
+void printSensorSummary(bool patchOk) {
+  Serial.println("---------- ALIVE ESP1 SENSOR MONITOR ----------");
+  if (airValid) {
+    Serial.printf("  Air   : Temp = %.2f C | Humidity = %.2f %%\n", airTemperature, airHumidity);
+  } else {
+    Serial.println("  Air   : (belum ada data valid)");
+  }
+  if (soilValid) {
+    Serial.printf("  Soil  : Moist = %.1f %% | Temp = %.1f C | pH = %.1f | EC = %.0f | NPK = %.0f/%.0f/%.0f\n",
+                  soilMoisture, soilTemperature, soilPh, soilEc, soilNitrogen, soilPhosphorus, soilPotassium);
+  } else {
+    Serial.println("  Soil  : (belum ada data valid)");
+  }
+  if (waterPhValid) {
+    Serial.printf("  Water : pH = %.2f\n", waterPh);
+  } else {
+    Serial.println("  Water : (belum ada data valid)");
+  }
+  if (lightValid) {
+    Serial.printf("  Light : Intensity = %d\n", lightIntensity);
+  } else {
+    Serial.println("  Light : (belum ada data valid)");
+  }
+  Serial.printf("  RTDB  : PATCH /sips/sensors.json -> %s\n", patchOk ? "OK (200)" : "SKIP/FAIL");
+  Serial.println("-----------------------------------------------");
+}
+
 void loop() {
   const unsigned long now = millis();
   maintainWiFi(now);
@@ -277,9 +329,15 @@ void loop() {
     lastAnalogRead = now;
     readAnalogSensors();
   }
+  if (cycleAirAttempted && cycleSoilAttempted && cycleAnalogAttempted) {
+    cycleAirAttempted = false;
+    cycleSoilAttempted = false;
+    cycleAnalogAttempted = false;
+  }
   if (now - lastPatch >= PATCH_INTERVAL_MS) {
     lastPatch = now;
     const String payload = makeSensorPatch();
-    patchSensorData(payload);  // Exactly one PATCH attempt per five-second interval.
+    const bool ok = patchSensorData(payload);  // Exactly one PATCH attempt per five-second interval.
+    printSensorSummary(ok);
   }
 }

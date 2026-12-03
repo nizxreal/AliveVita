@@ -2,6 +2,10 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-03] - [esp32] Rapikan Serial Monitor ESP1 dan verifikasi integrasi RTDB dengan APK
+- `firmware_esp32_alive/firmware_esp32_alive.ino` (ESP1): tambah log IP Wi-Fi saat terhubung, log pembacaan per sensor, serta fungsi `printSensorSummary(bool patchOk)` agar output Serial Monitor tiap 5 detik rapi dan mudah dibaca.
+- Verifikasi: `python3 setup.py --role esp32 --verify` lulus; 5 contract tests lulus; kedua sketch lolos compile `arduino-cli` (`esp32:esp32:esp32`); kontrak RTDB `/master` & `/sips/*` teruji live dengan APK (skrip dummy sementara sudah dibersihkan). Kontrak RTDB tidak berubah.
+
 ## [2026-12-03] - [esp32] Pulihkan FAIL_RESET_LIMIT zombie-connection recovery di ESP1 & ESP2
 - `firmware_esp32_alive/firmware_esp32_alive.ino` (ESP1) & `esp_linoplantsystem/firmware_esp32_sips/firmware_esp32_sips.ino` (ESP2): tambahkan `FAIL_RESET_LIMIT = 5` dan `resetZombieConnectionIfNeeded()` untuk reset `WiFiClientSecure` + `WiFi.disconnect(false)` saat gagal HTTP/TLS berturut-turut, serta lewati PATCH kosong pada ESP1 jika belum ada pembacaan sensor valid.
 - `firmware_esp32_alive/tests/test_two_node_contract.py`: tambah pengecekan `FAIL_RESET_LIMIT` untuk kedua node.

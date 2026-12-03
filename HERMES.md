@@ -24,7 +24,7 @@ Aturan anti-konflik:
 | Komponen | Progres | Status Saat Ini | Target Berikutnya |
 |----------|---------|-----------------|-------------------|
 | Flutter App (`lib/`) | 90% | Rebranding ALIVE selesai, UI sensor LDR (fallback random) + pH Air + kontrol Solenoid & Drainase siap, `flutter analyze` & `flutter test` 0 error | Uji integrasi live dengan ESP1 & ESP2 setelah firmware 2-node aktif |
-| ESP32 Firmware (`firmware_esp32_alive/`, `esp_linoplantsystem/`) | 75% | Firmware terpisah ESP1 sensor-only + ESP2 actuator-only; kedua sketch compile ESP32, Wi-Fi non-blocking, reusable WiFiClientSecure + HTTPClient, dan `FAIL_RESET_LIMIT` recovery. Kontrak RTDB tetap; GPIO34 PO dikonfirmasi pH air | Flash dan uji hardware dua board, kalibrasi pH, verifikasi relay/limit switch serta AUTO/MANUAL dan fail-safe live; integrasi akhir Flutter/RPi |
+| ESP32 Firmware (`firmware_esp32_alive/`, `esp_linoplantsystem/`) | 75% | Firmware terpisah ESP1 sensor-only + ESP2 actuator-only; kedua sketch compile ESP32, Wi-Fi non-blocking, reusable WiFiClientSecure + HTTPClient, `FAIL_RESET_LIMIT` recovery, dan ringkasan Serial Monitor ESP1 rapi. Kontrak RTDB & integrasi APK teruji | Flash dan uji hardware dua board, kalibrasi pH, verifikasi relay/limit switch serta AUTO/MANUAL dan fail-safe live; integrasi akhir Flutter/RPi |
 | RPi Backend (`rpi_backend/`) | 95% | Display Pygame 3 mood + LDR, Voice Assistant + intent Solenoid & Drainase + rebranding ALIVE, `firebase_client.py` selaras kontrak global | Uji deploy live saat RPi menyala |
 | Integrasi & Tooling Repo | 90% | Monorepo clean, `setup.py` + brankas `secrets.enc` + panduan `HERMES.md` | Push `secrets.enc` & uji sparse-checkout oleh tim |
 
