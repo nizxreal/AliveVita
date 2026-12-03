@@ -2,6 +2,11 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-03] - [esp32/docs] Update pinout arsitektur 2 ESP32 di RENCANA_2ESP.md
+- Menetapkan pinout final **ESP1 (Sensor Node)**: DHT22 (GPIO 4), RS485 Soil 7-in-1 (RO=16, DI=17, DE/RE=5), LDR (GPIO 32), dan PO pH/Water Level (GPIO 34, menunggu konfirmasi akhir).
+- Menetapkan pinout final **ESP2 (Actuator Node)**: Water Pump (GPIO 18), Mist Maker (GPIO 19), Solenoid Pengisian Air (GPIO 17), Relay Drainase OPEN/CLOSE (GPIO 5 / GPIO 21), Limit Switch A/B (GPIO 13 / GPIO 12).
+- Menambahkan catatan teknis GPIO 12 (boot strapping pin ESP32) dan konfirmasi fungsi pin PO (GPIO 34).
+
 ## [1.2.0] - 2026-11-06 (CRITICAL: Full SMILE & SIPS to ALIVE Rebranding)
 
 ### Added

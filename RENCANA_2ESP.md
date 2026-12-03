@@ -11,10 +11,10 @@ Tugas: baca semua sensor, kirim 1x PATCH ke `/sips/sensors.json` tiap 5 detik.
 
 | # | Sensor | Pin | Catatan |
 |---|--------|-----|---------|
-| 1 | LDR (cahaya) | GPIO 34 (ADC1) | Analog, kirim nilai intensitas (0-4095) |
-| 2 | DHT22 (suhu & kelembapan udara) | GPIO 4 | Digital, library DHT |
-| 3 | pH Air (kolam) | GPIO 35 (ADC1) | Analog, perlu kalibrasi offset |
-| 4 | 7-in-1 Soil (RS485->TTL) | RX 16, TX 17, DE/RE 5 | ModbusMaster, 4800 baud |
+| 1 | DHT22 (suhu & kelembapan udara) | GPIO 4 | OUT DATA DHT22, library DHT |
+| 2 | 7-in-1 Soil (RS485->TTL) | RO=16, DI=17, DE/RE=5 | ModbusMaster, 4800 baud |
+| 3 | PO (pH Air / Water Level — perlu konfirmasi) | GPIO 34 (ADC1) | Analog input-only, aman saat Wi-Fi aktif |
+| 4 | LDR (cahaya) | GPIO 32 (ADC1) | Analog, kirim nilai intensitas (0-4095) |
 
 ESP1 TIDAK mengontrol aktuator apapun. Hanya kirim data.
 
@@ -22,12 +22,15 @@ ESP1 TIDAK mengontrol aktuator apapun. Hanya kirim data.
 Tugas: baca Firebase (`/master`, `/sips/sensors`, `/sips/actuators`), kontrol aktuator.
 Semua relay Active LOW (sama seperti sebelumnya).
 
-| # | Aktuator | Tipe | Pin Relay | Catatan |
-|---|----------|------|-----------|---------|
-| 1 | Water Pump | Relay ON/OFF | TBD | AUTO: ikut soil moisture histeresis |
-| 2 | Mist Pump | Relay ON/OFF | TBD | AUTO: ikut air humidity histeresis |
-| 3 | Isi Air (Solenoid Valve) | Relay ON/OFF | TBD | MANUAL ONLY (dari App/RPi) |
-| 4 | Drainase (Motor DC 12V) | 2x Relay + 2x Limit Switch | TBD | MANUAL ONLY, detail di bawah |
+| # | Aktuator / Input | Tipe | Pin | Catatan |
+|---|------------------|------|-----|---------|
+| 1 | Water Pump (penyiraman) | Relay ON/OFF | GPIO 18 | AUTO: ikut soil moisture histeresis |
+| 2 | Mist Maker / Pump | Relay ON/OFF | GPIO 19 | AUTO: ikut air humidity histeresis |
+| 3 | Solenoid Pengisian Air | Relay ON/OFF | GPIO 17 | MANUAL ONLY (dari App/RPi) |
+| 4 | Drainase Buka | Relay A (OPEN) | GPIO 5 | MANUAL ONLY, interlock dengan GPIO 21 |
+| 5 | Drainase Tutup | Relay B (CLOSE) | GPIO 21 | MANUAL ONLY, interlock dengan GPIO 5 |
+| 6 | Limit Switch A (tertutup penuh) | Input `INPUT_PULLUP` | GPIO 13 | Wired NO ke GND, aktif = LOW |
+| 7 | Limit Switch B (terbuka penuh) | Input `INPUT_PULLUP` | GPIO 12 | Wired NO ke GND, aktif = LOW (catatan: GPIO 12 strapping pin, jangan pasang pull-up eksternal ke 3.3V) |
 
 ---
 
@@ -149,7 +152,7 @@ State: UNKNOWN, CLOSED, OPENING, OPEN, CLOSING, ERROR
 
 ## 7. Pertanyaan Terbuka (Tersisa)
 
-1. Pin assignment ESP2 (Water Pump, Mist Pump, Solenoid, Relay A drainase, Relay B drainase, LS A, LS B) — tentukan nanti saat wiring?
+1. Konfirmasi pin GPIO 34 di ESP1: "PO" apakah maksudnya pin `PO` modul sensor pH Air (PH-4502C) atau sensor Water Level?
 2. LDR perlu threshold tertentu untuk notifikasi (misal "terlalu gelap") atau cukup kirim raw value saja?
 3. Isi Air (solenoid) ada safety timeout juga (auto tutup setelah X menit) atau murni manual sampai user matikan?
 4. Sensor ketinggian air di kolam ada rencana ditambah, atau cukup manual isi air?
@@ -158,9 +161,10 @@ State: UNKNOWN, CLOSED, OPENING, OPEN, CLOSING, ERROR
 
 ## 8. Konfirmasi yang Sudah Dijawab
 
-1. LDR -> Analog, kirim nilai intensitas. DONE
+1. LDR -> Analog (GPIO 32), kirim nilai intensitas. DONE
 2. Relay ESP2 -> Active LOW, sama seperti sebelumnya. DONE
-3. Limit Switch -> NO + INPUT_PULLUP. Timeout drainase = 10 detik. DONE
+3. Limit Switch -> NO + INPUT_PULLUP (LS A=GPIO 13, LS B=GPIO 12). Timeout drainase = 10 detik. DONE
 4. Boot drainase -> UNKNOWN dulu, diam tunggu perintah. DONE
-5. Isi Air & Drainase -> MANUAL ONLY. Water/Mist Pump -> AUTO ikut sensor jika master=true. DONE
+5. Isi Air (GPIO 17) & Drainase (GPIO 5 & 21) -> MANUAL ONLY. Water/Mist Pump (GPIO 18 & 19) -> AUTO ikut sensor jika master=true. DONE
 6. Fail-safe -> Matikan pompa saat WiFi putus > 30s. Jalan lagi otomatis saat data valid & masih butuh. DONE
+7. Pin assignment ESP1 & ESP2 -> sudah ditetapkan. DONE
