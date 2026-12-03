@@ -1,187 +1,539 @@
 /*
-  ALIVE - Aquaponics Life Intelligence & Vegetation Expression
-  ESP32 Firmware for Firebase Realtime Database
-
-  Sensors connected:
-  - DHT22: Temperature & Humidity
-  - Capacitive Soil Moisture Sensor v1.2: Analog soil moisture
-  - Analog pH Sensor (e.g. Gravity pH / SEN0161)
-
-  Actuators:
-  - Relay 1: Water Pump
-  - Relay 2: Mist Pump / Humidifier
+  ALIVE ESP2 — Actuator Node
+  Reads /master, /sips/sensors and /sips/actuators; it has no sensor inputs.
+  All relay outputs are active LOW. Wi-Fi connection is asynchronous.
 */
 
 #include <WiFi.h>
-#include <Firebase_ESP_Client.h>
-#include <DHT.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include "secrets.h"
 
-// ─── PIN DEFINITIONS ──────────────────────────────────────────
-#define DHTPIN        4       // DHT22 Data pin
-#define DHTTYPE       DHT22
-#define SOIL_PIN      34      // Capacitive Soil Moisture (ADC1)
-#define PH_PIN        35      // Analog pH Sensor (ADC1)
-#define WATER_PUMP    18      // Relay pin for Water Pump
-#define MIST_PUMP     19      // Relay pin for Mist Pump
+#define WATER_PUMP_PIN 18
+#define MIST_PUMP_PIN 19
+#define FILL_VALVE_PIN 17
+#define DRAIN_OPEN_PIN 5
+#define DRAIN_CLOSE_PIN 21
+#define LIMIT_CLOSED_PIN 13
+#define LIMIT_OPEN_PIN 12
+#define RELAY_ON LOW
+#define RELAY_OFF HIGH
 
-// ─── FIREBASE PATHS ───────────────────────────────────────────
-#define SENSORS_PATH    "/sips/sensors"
-#define ACTUATORS_PATH  "/sips/actuators"
-#define MASTER_PATH     "/master"
-#define WIFI_SSID       "YOUR_WIFI_NAME"
-#define WIFI_PASSWORD   "YOUR_WIFI_PASSWORD"
+const char* MASTER_PATH = "/master.json";
+const char* SENSORS_PATH = "/sips/sensors.json";
+const char* ACTUATORS_PATH = "/sips/actuators.json";
+const unsigned long WIFI_RETRY_INTERVAL_MS = 15000;
+const unsigned long WIFI_FAILSAFE_MS = 30000;
+const unsigned long FIREBASE_POLL_INTERVAL_MS = 3000;
+const unsigned long PUBLISH_RETRY_INTERVAL_MS = 3000;
+const unsigned long DEAD_TIME_MS = 150;
+const unsigned long DRAIN_TIMEOUT_MS = 10000;
+const float SOIL_MOISTURE_ON = 60.0f;
+const float SOIL_MOISTURE_OFF = 80.0f;
+const float AIR_HUMIDITY_ON = 70.0f;
+const float AIR_HUMIDITY_OFF = 80.0f;
 
-#define API_KEY         "YOUR_FIREBASE_API_KEY"
-#define DATABASE_URL    "https://linoplantsys-default-rtdb.asia-southeast1.firebasedatabase.app"
+enum DrainState : uint8_t {
+  DRAIN_UNKNOWN,
+  DRAIN_CLOSED,
+  DRAIN_OPENING,
+  DRAIN_OPEN,
+  DRAIN_CLOSING,
+  DRAIN_ERROR
+};
 
-// ─── CALIBRATION & AUTO THRESHOLDS ────────────────────────────
-const int AirValue   = 3200;  // Value in completely dry air (0% moisture)
-const int WaterValue = 1500;  // Value in water (100% moisture)
-const float PH_OFFSET = 0.00; // Calibrate with pH 4.0 & 7.0 buffer solutions
+enum DrainDirection : uint8_t {
+  DIRECTION_NONE,
+  DIRECTION_OPEN,
+  DIRECTION_CLOSE
+};
 
-const float SOIL_DRY_ON   = 30.0; // Auto water ON below 30%
-const float SOIL_WET_OFF  = 60.0; // Auto water OFF above 60%
-const float TEMP_HOT_ON   = 33.0; // Auto mist ON above 33°C
-const float TEMP_COOL_OFF = 30.0; // Auto mist OFF below 30°C
+WiFiClientSecure secureClient;
+HTTPClient http;
+String databaseBaseUrl;
 
-// ─── OBJECTS ──────────────────────────────────────────────────
-DHT dht(DHTPIN, DHTTYPE);
-FirebaseData fbdo;
-FirebaseAuth auth;
-FirebaseConfig config;
+bool wifiStarted = false;
+bool wifiWasConnected = false;
+bool failsafeTriggered = false;
+unsigned long lastWifiAttempt = 0;
+unsigned long wifiDisconnectedSince = 0;
+unsigned long lastFirebasePoll = 0;
+unsigned long lastPublishAttempt = 0;
 
-unsigned long sendDataPrevMillis = 0;
-unsigned long pollActuatorPrevMillis = 0;
-const long sensorInterval = 5000;   // Upload sensor data every 5 seconds
-const long actuatorInterval = 1000; // Poll master & actuators every 1 second
+bool masterAutoMode = true;
+bool waterPumpState = false;
+bool mistPumpState = false;
+bool fillValveState = false;
+bool actuatorStatusDirty = true;
+bool sensorValuesValid = false;
+bool soilMoistureValid = false;
+bool airHumidityValid = false;
+float soilMoisture = 0.0f;
+float airHumidity = 0.0f;
+unsigned long lastSoilReadAt = 0;
+unsigned long lastAirReadAt = 0;
 
-bool isAutoMode = true;
-bool lastWaterState = false;
-bool lastMistState = false;
+DrainState drainState = DRAIN_UNKNOWN;
+DrainDirection activeDirection = DIRECTION_NONE;
+DrainDirection pendingDirection = DIRECTION_NONE;
+bool waitingForDeadTime = false;
+unsigned long deadTimeStartedAt = 0;
+unsigned long motorStartedAt = 0;
+String lastSeenDrainCommand = "";
+bool drainCommandInitialized = false;
+String lastPublishedDrainState = "";
+
+String quoteKey(const char* key) {
+  return String("\"") + key + "\":";
+}
+
+int valueStartForKey(const String& json, const char* key) {
+  const String pattern = quoteKey(key);
+  const int keyIndex = json.indexOf(pattern);
+  if (keyIndex < 0) return -1;
+  int valueIndex = keyIndex + pattern.length();
+  while (valueIndex < static_cast<int>(json.length()) &&
+         (json[valueIndex] == ' ' || json[valueIndex] == '\n' || json[valueIndex] == '\r' || json[valueIndex] == '\t')) {
+    ++valueIndex;
+  }
+  return valueIndex;
+}
+
+bool extractBool(const String& json, const char* key, bool& value) {
+  const int index = valueStartForKey(json, key);
+  if (index < 0) return false;
+  if (json.startsWith("true", index)) {
+    value = true;
+    return true;
+  }
+  if (json.startsWith("false", index)) {
+    value = false;
+    return true;
+  }
+  return false;
+}
+
+bool extractString(const String& json, const char* key, String& value) {
+  int index = valueStartForKey(json, key);
+  if (index < 0 || json[index] != '"') return false;
+  const int end = json.indexOf('"', index + 1);
+  if (end < 0) return false;
+  value = json.substring(index + 1, end);
+  return true;
+}
+
+bool extractNumber(const String& objectJson, const char* key, float& value) {
+  const int index = valueStartForKey(objectJson, key);
+  if (index < 0) return false;
+  int end = index;
+  while (end < static_cast<int>(objectJson.length())) {
+    const char c = objectJson[end];
+    if ((c < '0' || c > '9') && c != '-' && c != '+' && c != '.') break;
+    ++end;
+  }
+  if (end == index) return false;
+  value = objectJson.substring(index, end).toFloat();
+  return true;
+}
+
+bool extractObject(const String& json, const char* key, String& objectJson) {
+  const int index = valueStartForKey(json, key);
+  if (index < 0 || json[index] != '{') return false;
+  const int end = json.indexOf('}', index + 1);
+  if (end < 0) return false;
+  objectJson = json.substring(index, end + 1);
+  return true;
+}
+
+bool firebaseRequest(const char* method, const char* path, const String& payload, String* response = nullptr) {
+  if (WiFi.status() != WL_CONNECTED) return false;
+
+  http.setReuse(true);
+  http.setConnectTimeout(2000);
+  http.setTimeout(2000);
+  const String url = databaseBaseUrl + path;
+  if (!http.begin(secureClient, url)) {
+    secureClient.stop();
+    return false;
+  }
+
+  int status = -1;
+  if (strcmp(method, "GET") == 0) {
+    status = http.GET();
+  } else {
+    http.addHeader("Content-Type", "application/json");
+    status = http.PATCH(payload);
+  }
+
+  const bool ok = status == HTTP_CODE_OK || status == HTTP_CODE_NO_CONTENT;
+  if (ok && response != nullptr) {
+    *response = http.getString();
+    response->trim();
+  } else if (!ok) {
+    Serial.printf("ESP2: Firebase %s %s failed, HTTP %d\n", method, path, status);
+    if (status < 0) secureClient.stop();
+  }
+  http.end();
+  return ok;
+}
+
+void setPumpOutputs(bool waterOn, bool mistOn) {
+  if (waterPumpState != waterOn || mistPumpState != mistOn) actuatorStatusDirty = true;
+  waterPumpState = waterOn;
+  mistPumpState = mistOn;
+  digitalWrite(WATER_PUMP_PIN, waterPumpState ? RELAY_ON : RELAY_OFF);
+  digitalWrite(MIST_PUMP_PIN, mistPumpState ? RELAY_ON : RELAY_OFF);
+}
+
+void setFillValve(bool on) {
+  fillValveState = on;
+  digitalWrite(FILL_VALVE_PIN, fillValveState ? RELAY_ON : RELAY_OFF);
+}
+
+bool isLimitActive(uint8_t pin) {
+  return digitalRead(pin) == LOW;
+}
+
+String drainStateName(DrainState state) {
+  switch (state) {
+    case DRAIN_CLOSED: return "closed";
+    case DRAIN_OPENING: return "opening";
+    case DRAIN_OPEN: return "open";
+    case DRAIN_CLOSING: return "closing";
+    case DRAIN_ERROR: return "error";
+    default: return "unknown";
+  }
+}
+
+void setDrainState(DrainState nextState) {
+  if (drainState != nextState) {
+    drainState = nextState;
+    Serial.printf("ESP2: drain state -> %s\n", drainStateName(drainState).c_str());
+  }
+}
+
+void allDrainRelaysOff() {
+  digitalWrite(DRAIN_OPEN_PIN, RELAY_OFF);
+  digitalWrite(DRAIN_CLOSE_PIN, RELAY_OFF);
+}
+
+void stopDrainAtCurrentPosition() {
+  allDrainRelaysOff();
+  activeDirection = DIRECTION_NONE;
+  pendingDirection = DIRECTION_NONE;
+  waitingForDeadTime = false;
+  const bool closed = isLimitActive(LIMIT_CLOSED_PIN);
+  const bool open = isLimitActive(LIMIT_OPEN_PIN);
+  if (closed && open) {
+    setDrainState(DRAIN_ERROR);
+  } else if (closed) {
+    setDrainState(DRAIN_CLOSED);
+  } else if (open) {
+    setDrainState(DRAIN_OPEN);
+  } else {
+    setDrainState(DRAIN_UNKNOWN);
+  }
+}
+
+void requestDrainDirection(DrainDirection direction) {
+  const bool targetLimitActive = direction == DIRECTION_OPEN
+      ? isLimitActive(LIMIT_OPEN_PIN)
+      : isLimitActive(LIMIT_CLOSED_PIN);
+  if (targetLimitActive) {
+    stopDrainAtCurrentPosition();
+    return;
+  }
+  if (activeDirection == direction && !waitingForDeadTime) return;
+  if (pendingDirection == direction && waitingForDeadTime) return;
+
+  // Break-before-make: both relays are off for at least 150 ms on every start/reversal.
+  allDrainRelaysOff();
+  activeDirection = DIRECTION_NONE;
+  pendingDirection = direction;
+  waitingForDeadTime = true;
+  deadTimeStartedAt = millis();
+  setDrainState(direction == DIRECTION_OPEN ? DRAIN_OPENING : DRAIN_CLOSING);
+}
+
+void executeDrainCommand(const String& command) {
+  if (command == "open") {
+    requestDrainDirection(DIRECTION_OPEN);
+  } else if (command == "close") {
+    requestDrainDirection(DIRECTION_CLOSE);
+  } else if (command == "stop") {
+    stopDrainAtCurrentPosition();
+  }
+}
+
+void serviceDrainStateMachine(unsigned long now) {
+  const bool closedLimit = isLimitActive(LIMIT_CLOSED_PIN);
+  const bool openLimit = isLimitActive(LIMIT_OPEN_PIN);
+  if (closedLimit && openLimit) {
+    allDrainRelaysOff();
+    activeDirection = DIRECTION_NONE;
+    pendingDirection = DIRECTION_NONE;
+    waitingForDeadTime = false;
+    setDrainState(DRAIN_ERROR);
+    return;
+  }
+
+  if (activeDirection == DIRECTION_OPEN && openLimit) {
+    stopDrainAtCurrentPosition();
+    return;
+  }
+  if (activeDirection == DIRECTION_CLOSE && closedLimit) {
+    stopDrainAtCurrentPosition();
+    return;
+  }
+
+  if (activeDirection != DIRECTION_NONE && now - motorStartedAt >= DRAIN_TIMEOUT_MS) {
+    allDrainRelaysOff();
+    activeDirection = DIRECTION_NONE;
+    pendingDirection = DIRECTION_NONE;
+    waitingForDeadTime = false;
+    setDrainState(DRAIN_ERROR);
+    Serial.println("ESP2: drain travel timed out; relays disabled");
+    return;
+  }
+
+  if (!waitingForDeadTime || now - deadTimeStartedAt < DEAD_TIME_MS) return;
+
+  const bool targetLimitActive = pendingDirection == DIRECTION_OPEN ? openLimit : closedLimit;
+  if (targetLimitActive) {
+    stopDrainAtCurrentPosition();
+    return;
+  }
+
+  if (pendingDirection == DIRECTION_OPEN) {
+    digitalWrite(DRAIN_CLOSE_PIN, RELAY_OFF);
+    digitalWrite(DRAIN_OPEN_PIN, RELAY_ON);
+    activeDirection = DIRECTION_OPEN;
+    setDrainState(DRAIN_OPENING);
+  } else if (pendingDirection == DIRECTION_CLOSE) {
+    digitalWrite(DRAIN_OPEN_PIN, RELAY_OFF);
+    digitalWrite(DRAIN_CLOSE_PIN, RELAY_ON);
+    activeDirection = DIRECTION_CLOSE;
+    setDrainState(DRAIN_CLOSING);
+  }
+  pendingDirection = DIRECTION_NONE;
+  waitingForDeadTime = false;
+  motorStartedAt = now;
+}
+
+void updateSensorSnapshot(const String& sensorJson, unsigned long now) {
+  String soilObject;
+  String airObject;
+  float soilValue = soilMoisture;
+  float humidityValue = airHumidity;
+  const bool hasSoil = extractObject(sensorJson, "soil", soilObject) &&
+                       extractNumber(soilObject, "moisture", soilValue);
+  const bool hasAir = extractObject(sensorJson, "air", airObject) &&
+                      extractNumber(airObject, "humidity", humidityValue);
+  if (hasSoil) {
+    soilMoisture = soilValue;
+    soilMoistureValid = true;
+    lastSoilReadAt = now;
+  }
+  if (hasAir) {
+    airHumidity = humidityValue;
+    airHumidityValid = true;
+    lastAirReadAt = now;
+  }
+  sensorValuesValid = soilMoistureValid || airHumidityValid;
+}
+
+void applyAutomaticPumpControl(unsigned long now) {
+  bool nextWater = waterPumpState;
+  bool nextMist = mistPumpState;
+  const bool soilFresh = soilMoistureValid && now - lastSoilReadAt <= FIREBASE_POLL_INTERVAL_MS * 3;
+  const bool airFresh = airHumidityValid && now - lastAirReadAt <= FIREBASE_POLL_INTERVAL_MS * 3;
+
+  if (soilFresh) {
+    if (soilMoisture < SOIL_MOISTURE_ON) nextWater = true;
+    else if (soilMoisture >= SOIL_MOISTURE_OFF) nextWater = false;
+  }
+  if (airFresh) {
+    if (airHumidity < AIR_HUMIDITY_ON) nextMist = true;
+    else if (airHumidity >= AIR_HUMIDITY_OFF) nextMist = false;
+  }
+  setPumpOutputs(nextWater, nextMist);
+}
+
+void applyManualControls(const String& actuatorJson) {
+  bool value = false;
+  if (extractBool(actuatorJson, "water_pump", value)) {
+    setPumpOutputs(value, mistPumpState);
+  }
+  if (extractBool(actuatorJson, "mist_pump", value)) {
+    setPumpOutputs(waterPumpState, value);
+  }
+  if (extractBool(actuatorJson, "fill_valve", value)) {
+    setFillValve(value);
+  }
+
+  String command;
+  if (extractString(actuatorJson, "drain_cmd", command)) {
+    if (!drainCommandInitialized) {
+      lastSeenDrainCommand = command;  // Ignore persisted command on boot; wait for a fresh command edge.
+      drainCommandInitialized = true;
+    } else if (command != lastSeenDrainCommand) {
+      lastSeenDrainCommand = command;
+      executeDrainCommand(command);
+    }
+  }
+}
+
+void publishActuatorStates(unsigned long now) {
+  const String stateName = drainStateName(drainState);
+  const bool publishPumps = masterAutoMode && actuatorStatusDirty;
+  const bool publishDrain = stateName != lastPublishedDrainState;
+  if ((!publishPumps && !publishDrain) || now - lastPublishAttempt < PUBLISH_RETRY_INTERVAL_MS) return;
+
+  String payload = "{";
+  bool hasPrevious = false;
+  if (publishPumps) {
+    payload += String("\"water_pump\":") + (waterPumpState ? "true" : "false") +
+               ",\"mist_pump\":" + (mistPumpState ? "true" : "false");
+    hasPrevious = true;
+  }
+  if (publishDrain) {
+    if (hasPrevious) payload += ',';
+    payload += String("\"drain_state\":\"") + stateName + "\"";
+  }
+  payload += '}';
+
+  lastPublishAttempt = now;
+  if (firebaseRequest("PATCH", ACTUATORS_PATH, payload)) {
+    if (publishPumps) actuatorStatusDirty = false;
+    if (publishDrain) lastPublishedDrainState = stateName;
+  }
+}
+
+void pollFirebase(unsigned long now) {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  String masterJson;
+  const bool gotMaster = firebaseRequest("GET", MASTER_PATH, "", &masterJson);
+  serviceDrainStateMachine(millis());
+  if (!gotMaster) return;
+  const bool previousMode = masterAutoMode;
+  bool fetchedMode = masterAutoMode;
+  if (masterJson == "true") fetchedMode = true;
+  else if (masterJson == "false") fetchedMode = false;
+  masterAutoMode = fetchedMode;
+
+  String sensorJson;
+  const bool gotSensors = firebaseRequest("GET", SENSORS_PATH, "", &sensorJson);
+  serviceDrainStateMachine(millis());
+  if (gotSensors && sensorJson != "null") updateSensorSnapshot(sensorJson, now);
+
+  if (masterAutoMode) {
+    if (!previousMode) {
+      setFillValve(false);
+      stopDrainAtCurrentPosition();
+    }
+    // Observe but do not execute commands submitted while AUTO is selected.
+    String actuatorJson;
+    const bool gotActuators = firebaseRequest("GET", ACTUATORS_PATH, "", &actuatorJson);
+    serviceDrainStateMachine(millis());
+    if (gotActuators) {
+      String command;
+      if (extractString(actuatorJson, "drain_cmd", command)) {
+        lastSeenDrainCommand = command;
+        drainCommandInitialized = true;
+      }
+    }
+    applyAutomaticPumpControl(now);
+    setFillValve(false);
+  } else {
+    String actuatorJson;
+    const bool gotActuators = firebaseRequest("GET", ACTUATORS_PATH, "", &actuatorJson);
+    serviceDrainStateMachine(millis());
+    if (gotActuators && actuatorJson != "null") applyManualControls(actuatorJson);
+  }
+}
+
+void beginWiFi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  wifiStarted = true;
+  lastWifiAttempt = millis();
+  wifiDisconnectedSince = lastWifiAttempt;
+  Serial.println("ESP2: Wi-Fi connection started (non-blocking)");
+}
+
+void maintainWiFi(unsigned long now) {
+  const bool connected = WiFi.status() == WL_CONNECTED;
+  if (connected) {
+    if (!wifiWasConnected) Serial.println("ESP2: Wi-Fi connected");
+    wifiWasConnected = true;
+    wifiDisconnectedSince = 0;
+    return;
+  }
+
+  wifiWasConnected = false;
+  if (wifiDisconnectedSince == 0) wifiDisconnectedSince = now;
+  if (!wifiStarted || now - lastWifiAttempt >= WIFI_RETRY_INTERVAL_MS) {
+    WiFi.reconnect();
+    lastWifiAttempt = now;
+  }
+
+  if (masterAutoMode && !failsafeTriggered && now - wifiDisconnectedSince >= WIFI_FAILSAFE_MS) {
+    setPumpOutputs(false, false);
+    failsafeTriggered = true;
+    Serial.println("ESP2: Wi-Fi offline >30s; AUTO pumps switched off");
+  }
+}
+
+void initializeRelaysAndLimits() {
+  digitalWrite(WATER_PUMP_PIN, RELAY_OFF);
+  digitalWrite(MIST_PUMP_PIN, RELAY_OFF);
+  digitalWrite(FILL_VALVE_PIN, RELAY_OFF);
+  digitalWrite(DRAIN_OPEN_PIN, RELAY_OFF);
+  digitalWrite(DRAIN_CLOSE_PIN, RELAY_OFF);
+  pinMode(WATER_PUMP_PIN, OUTPUT);
+  pinMode(MIST_PUMP_PIN, OUTPUT);
+  pinMode(FILL_VALVE_PIN, OUTPUT);
+  pinMode(DRAIN_OPEN_PIN, OUTPUT);
+  pinMode(DRAIN_CLOSE_PIN, OUTPUT);
+  pinMode(LIMIT_CLOSED_PIN, INPUT_PULLUP);
+  pinMode(LIMIT_OPEN_PIN, INPUT_PULLUP);
+
+  const bool closed = isLimitActive(LIMIT_CLOSED_PIN);
+  const bool open = isLimitActive(LIMIT_OPEN_PIN);
+  if (closed && open) setDrainState(DRAIN_ERROR);
+  else if (closed) setDrainState(DRAIN_CLOSED);
+  else if (open) setDrainState(DRAIN_OPEN);
+  else setDrainState(DRAIN_UNKNOWN);
+}
 
 void setup() {
   Serial.begin(115200);
+  Serial.println("\n=== ALIVE ESP2 ACTUATOR NODE ===");
+  initializeRelaysAndLimits();
 
-  pinMode(WATER_PUMP, OUTPUT);
-  pinMode(MIST_PUMP, OUTPUT);
-  digitalWrite(WATER_PUMP, LOW);
-  digitalWrite(MIST_PUMP, LOW);
-
-  dht.begin();
-
-  // Connect to Wi-Fi
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  Serial.print("Connecting to Wi-Fi");
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");
-  }
-  Serial.println("\nConnected to Wi-Fi!");
-
-  // Configure Firebase
-  config.api_key = API_KEY;
-  config.database_url = DATABASE_URL;
-  config.signer.test_mode = true; // Use test mode without authentication
-
-  Firebase.begin(&config, &auth);
-  Firebase.reconnectWiFi(true);
-}
-
-void applyPumpState(bool waterOn, bool mistOn) {
-  if (waterOn != lastWaterState) {
-    lastWaterState = waterOn;
-    digitalWrite(WATER_PUMP, waterOn ? HIGH : LOW);
-    if (isAutoMode && Firebase.ready()) {
-      Firebase.RTDB.setBool(&fbdo, ACTUATORS_PATH "/water_pump", waterOn);
-    }
-  }
-  if (mistOn != lastMistState) {
-    lastMistState = mistOn;
-    digitalWrite(MIST_PUMP, mistOn ? HIGH : LOW);
-    if (isAutoMode && Firebase.ready()) {
-      Firebase.RTDB.setBool(&fbdo, ACTUATORS_PATH "/mist_pump", mistOn);
-    }
-  }
+  databaseBaseUrl = String(DATABASE_URL);
+  if (databaseBaseUrl.endsWith("/")) databaseBaseUrl.remove(databaseBaseUrl.length() - 1);
+  secureClient.setInsecure();
+  beginWiFi();
 }
 
 void loop() {
-  unsigned long now = millis();
+  const unsigned long now = millis();
+  maintainWiFi(now);
+  serviceDrainStateMachine(now);
 
-  // 1. Poll master mode & actuator states every 1 second (throttled)
-  if (Firebase.ready() && (now - pollActuatorPrevMillis >= actuatorInterval || pollActuatorPrevMillis == 0)) {
-    pollActuatorPrevMillis = now;
-
-    if (Firebase.RTDB.getBool(&fbdo, MASTER_PATH)) {
-      isAutoMode = fbdo.boolData();
-    }
-
-    if (!isAutoMode) {
-      // MANUAL mode: follow Firebase actuator switches
-      bool pumpState = lastWaterState;
-      bool mistState = lastMistState;
-      if (Firebase.RTDB.getBool(&fbdo, ACTUATORS_PATH "/water_pump")) {
-        pumpState = fbdo.boolData();
-      }
-      if (Firebase.RTDB.getBool(&fbdo, ACTUATORS_PATH "/mist_pump")) {
-        mistState = fbdo.boolData();
-      }
-      applyPumpState(pumpState, mistState);
+  if (WiFi.status() == WL_CONNECTED && now - lastFirebasePoll >= FIREBASE_POLL_INTERVAL_MS) {
+    lastFirebasePoll = now;
+    pollFirebase(now);
+    if (failsafeTriggered && sensorValuesValid && masterAutoMode) {
+      failsafeTriggered = false;
+      applyAutomaticPumpControl(millis());
     }
   }
 
-  // 2. Read and send sensor values every 5 seconds
-  if (now - sendDataPrevMillis >= sensorInterval || sendDataPrevMillis == 0) {
-    sendDataPrevMillis = now;
-
-    // A. Read DHT22
-    float temperature = dht.readTemperature();
-    float humidity = dht.readHumidity();
-
-    // B. Read Capacitive Soil Moisture
-    int rawSoil = analogRead(SOIL_PIN);
-    float soilMoisture = map(rawSoil, AirValue, WaterValue, 0, 100);
-    soilMoisture = constrain(soilMoisture, 0, 100);
-
-    // C. Read Soil pH Sensor
-    int rawPH = analogRead(PH_PIN);
-    float voltage = rawPH * (3.3 / 4095.0);
-    float soilPh = 3.5 * voltage + PH_OFFSET;
-    soilPh = constrain(soilPh, 0.0, 14.0);
-
-    if (isnan(temperature) || isnan(humidity)) {
-      Serial.println("Failed to read from DHT sensor!");
-      return;
-    }
-
-    // D. Auto-watering hysteresis logic (runs even if Wi-Fi/Firebase drops)
-    if (isAutoMode) {
-      bool nextWater = lastWaterState;
-      if (soilMoisture < SOIL_DRY_ON) nextWater = true;
-      else if (soilMoisture >= SOIL_WET_OFF) nextWater = false;
-
-      bool nextMist = lastMistState;
-      if (temperature > TEMP_HOT_ON || humidity < 40.0) nextMist = true;
-      else if (temperature <= TEMP_COOL_OFF && humidity >= 50.0) nextMist = false;
-
-      applyPumpState(nextWater, nextMist);
-    }
-
-    Serial.printf("ALIVE Sensor Data -> Temp: %.1f °C, Hum: %.1f %%, Soil: %.0f %%, pH: %.2f | Mode: %s\n",
-                  temperature, humidity, soilMoisture, soilPh, isAutoMode ? "AUTO" : "MANUAL");
-
-    // E. Upload data to Firebase Realtime Database
-    if (Firebase.ready()) {
-      FirebaseJson json;
-      json.set("temperature", String(temperature, 1));
-      json.set("humidity", String(humidity, 1));
-      json.set("soil_moisture", String(soilMoisture, 0));
-      json.set("soil_ph", String(soilPh, 2));
-
-      if (Firebase.RTDB.setJSON(&fbdo, SENSORS_PATH, &json)) {
-        Serial.println("Data successfully updated in Firebase (ALIVE project)!");
-      } else {
-        Serial.println("Failed to update Firebase: " + fbdo.errorReason());
-      }
-    }
-  }
+  serviceDrainStateMachine(millis());
+  publishActuatorStates(millis());
 }

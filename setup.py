@@ -45,15 +45,27 @@ def verify_role(role: str) -> int:
         if sh_file.exists() and shutil.which("bash"):
             ok = run(["bash", "-n", str(sh_file)]) and ok
     if role in ("all", "esp32"):
-        ino = ROOT / "firmware_esp32_alive/firmware_esp32_alive.ino"
-        sec = ROOT / "firmware_esp32_alive/secrets.h"
-        if not ino.exists():
-            print(f"[ERROR] Tidak ditemukan: {ino}")
+        sketches = (
+            ROOT / "firmware_esp32_alive/firmware_esp32_alive.ino",
+            ROOT / "esp_linoplantsystem/firmware_esp32_sips/firmware_esp32_sips.ino",
+        )
+        missing = [sketch for sketch in sketches if not sketch.exists()]
+        for sketch in missing:
+            print(f"[ERROR] Tidak ditemukan: {sketch}")
+        if missing:
             ok = False
-        elif not sec.exists():
-            print("[WARN] secrets.h belum ada; jalankan setup.py atau salin secrets.h.example")
         else:
-            print(f"[OK] ESP32 siap ({ino.name} + secrets.h)")
+            print("[OK] ESP1 sensor node + ESP2 actuator node ditemukan")
+
+        secret_files = (
+            ROOT / "firmware_esp32_alive/secrets.h",
+            ROOT / "esp_linoplantsystem/firmware_esp32_sips/secrets.h",
+        )
+        missing_secrets = [secret for secret in secret_files if not secret.exists()]
+        if missing_secrets:
+            print("[WARN] secrets.h lokal belum tersedia untuk semua node; jalankan setup.py atau salin template")
+        else:
+            print("[OK] secrets.h lokal tersedia untuk ESP1 dan ESP2")
     return 0 if ok else 1
 
 
@@ -105,6 +117,10 @@ def main() -> None:
         copy_if_missing(
             ROOT / "firmware_esp32_alive/secrets.h.example",
             ROOT / "firmware_esp32_alive/secrets.h",
+        )
+        copy_if_missing(
+            ROOT / "esp_linoplantsystem/firmware_esp32_sips/secrets.h.example",
+            ROOT / "esp_linoplantsystem/firmware_esp32_sips/secrets.h",
         )
 
     if role in ("all", "flutter"):
