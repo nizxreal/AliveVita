@@ -28,6 +28,7 @@ const unsigned long FIREBASE_POLL_INTERVAL_MS = 3000;
 const unsigned long PUBLISH_RETRY_INTERVAL_MS = 3000;
 const unsigned long DEAD_TIME_MS = 150;
 const unsigned long DRAIN_TIMEOUT_MS = 10000;
+const uint8_t FAIL_RESET_LIMIT = 5;
 const float SOIL_MOISTURE_ON = 60.0f;
 const float SOIL_MOISTURE_OFF = 80.0f;
 const float AIR_HUMIDITY_ON = 70.0f;
@@ -59,6 +60,7 @@ unsigned long lastWifiAttempt = 0;
 unsigned long wifiDisconnectedSince = 0;
 unsigned long lastFirebasePoll = 0;
 unsigned long lastPublishAttempt = 0;
+uint8_t consecutiveFails = 0;
 
 bool masterAutoMode = true;
 bool waterPumpState = false;
@@ -145,6 +147,15 @@ bool extractObject(const String& json, const char* key, String& objectJson) {
   return true;
 }
 
+void resetZombieConnectionIfNeeded() {
+  if (consecutiveFails < FAIL_RESET_LIMIT) return;
+  Serial.println("ESP2: Resetting Wi-Fi & TLS (zombie connection recovery)...");
+  secureClient.stop();
+  WiFi.disconnect(false);
+  lastWifiAttempt = 0;
+  consecutiveFails = 0;
+}
+
 bool firebaseRequest(const char* method, const char* path, const String& payload, String* response = nullptr) {
   if (WiFi.status() != WL_CONNECTED) return false;
 
@@ -154,6 +165,8 @@ bool firebaseRequest(const char* method, const char* path, const String& payload
   const String url = databaseBaseUrl + path;
   if (!http.begin(secureClient, url)) {
     secureClient.stop();
+    ++consecutiveFails;
+    resetZombieConnectionIfNeeded();
     return false;
   }
 
@@ -166,12 +179,17 @@ bool firebaseRequest(const char* method, const char* path, const String& payload
   }
 
   const bool ok = status == HTTP_CODE_OK || status == HTTP_CODE_NO_CONTENT;
-  if (ok && response != nullptr) {
-    *response = http.getString();
-    response->trim();
-  } else if (!ok) {
+  if (ok) {
+    consecutiveFails = 0;
+    if (response != nullptr) {
+      *response = http.getString();
+      response->trim();
+    }
+  } else {
+    ++consecutiveFails;
     Serial.printf("ESP2: Firebase %s %s failed, HTTP %d\n", method, path, status);
     if (status < 0) secureClient.stop();
+    resetZombieConnectionIfNeeded();
   }
   http.end();
   return ok;

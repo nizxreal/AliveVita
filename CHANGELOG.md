@@ -2,6 +2,11 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-03] - [esp32] Pulihkan FAIL_RESET_LIMIT zombie-connection recovery di ESP1 & ESP2
+- `firmware_esp32_alive/firmware_esp32_alive.ino` (ESP1) & `esp_linoplantsystem/firmware_esp32_sips/firmware_esp32_sips.ino` (ESP2): tambahkan `FAIL_RESET_LIMIT = 5` dan `resetZombieConnectionIfNeeded()` untuk reset `WiFiClientSecure` + `WiFi.disconnect(false)` saat gagal HTTP/TLS berturut-turut, serta lewati PATCH kosong pada ESP1 jika belum ada pembacaan sensor valid.
+- `firmware_esp32_alive/tests/test_two_node_contract.py`: tambah pengecekan `FAIL_RESET_LIMIT` untuk kedua node.
+- Verifikasi: `python3 setup.py --role esp32 --verify` lulus; 5 contract tests lulus; kedua sketch lolos compile `arduino-cli` (`esp32:esp32:esp32`). Kontrak RTDB tidak berubah.
+
 ## [2026-12-03] - [rpi] Tambah intent suara Solenoid & Drainase, tampilan LDR, dan rebranding ALIVE
 - `rpi_backend/intent.py` & `rpi_backend/assistant_ai.py`: tambah perintah suara untuk Solenoid Pengisian Air (`fill_valve`) dan Drainase (`drain_cmd`: `open`/`close`/`stop` + `drain_state`).
 - `rpi_backend/display_ekspresi_pygame.py`: baca & tampilkan nilai sensor cahaya `LDR` (`/sips/sensors/light/intensity`) di panel indikator.

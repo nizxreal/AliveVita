@@ -44,6 +44,7 @@ class TwoNodeFirmwareContractTests(unittest.TestCase):
                 self.assertIn("WiFiClientSecure", source)
                 self.assertIn("HTTPClient", source)
                 self.assertIn("http.setReuse(true)", source)
+                self.assertIn("FAIL_RESET_LIMIT", source)
                 self.assertNotIn("while (WiFi.status() != WL_CONNECTED)", source)
 
     def test_actuator_node_uses_final_pins_and_active_low_relays(self):

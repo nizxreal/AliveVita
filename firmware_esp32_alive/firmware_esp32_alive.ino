@@ -27,6 +27,7 @@ const unsigned long DHT_INTERVAL_MS = 2500;
 const unsigned long SOIL_INTERVAL_MS = 5000;
 const unsigned long ANALOG_INTERVAL_MS = 1000;
 const unsigned long PATCH_INTERVAL_MS = 5000;
+const uint8_t FAIL_RESET_LIMIT = 5;
 const float WATER_PH_OFFSET = 0.0f;  // Calibrate with pH 4.0 and 7.0 buffer solutions.
 
 DHT dht(DHT_PIN, DHT_TYPE);
@@ -37,6 +38,7 @@ String databaseBaseUrl;
 
 bool wifiStarted = false;
 unsigned long lastWifiAttempt = 0;
+uint8_t consecutiveFails = 0;
 unsigned long lastDhtRead = 0;
 unsigned long lastSoilRead = 0;
 unsigned long lastAnalogRead = 0;
@@ -192,8 +194,18 @@ String makeSensorPatch() {
   return json;
 }
 
+void resetZombieConnectionIfNeeded() {
+  if (consecutiveFails < FAIL_RESET_LIMIT) return;
+  Serial.println("ESP1: Resetting Wi-Fi & TLS (zombie connection recovery)...");
+  secureClient.stop();
+  WiFi.disconnect(false);
+  lastWifiAttempt = 0;
+  consecutiveFails = 0;
+}
+
 bool patchSensorData(const String& payload) {
   if (WiFi.status() != WL_CONNECTED) return false;
+  if (payload.length() <= 2) return false;
 
   http.setReuse(true);
   http.setConnectTimeout(3000);
@@ -201,15 +213,21 @@ bool patchSensorData(const String& payload) {
   const String url = databaseBaseUrl + SENSORS_PATH;
   if (!http.begin(secureClient, url)) {
     secureClient.stop();
+    ++consecutiveFails;
+    resetZombieConnectionIfNeeded();
     return false;
   }
 
   http.addHeader("Content-Type", "application/json");
   const int status = http.PATCH(payload);
   const bool ok = status == HTTP_CODE_OK;
-  if (!ok) {
+  if (ok) {
+    consecutiveFails = 0;
+  } else {
+    ++consecutiveFails;
     Serial.printf("ESP1: sensor PATCH failed, HTTP %d\n", status);
     if (status < 0) secureClient.stop();
+    resetZombieConnectionIfNeeded();
   }
   http.end();
   return ok;
