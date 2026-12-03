@@ -1,6 +1,6 @@
 # Rencana Arsitektur 2 ESP32 - ALIVE System
 
-Status: DRAFT / BRAINSTORMING (belum dieksekusi ke kode)
+Status: IMPLEMENTASI DUA SKETCH SELESAI & COMPILE TERVERIFIKASI; uji hardware dua board masih pending.
 
 ---
 
@@ -120,22 +120,22 @@ State: UNKNOWN, CLOSED, OPENING, OPEN, CLOSING, ERROR
 ## 6. Dampak ke Komponen Lain (Untuk Dikerjakan)
 
 ### ESP1 Firmware (baru)
-- [ ] Sketch baru: sensor-only, kirim 1x PATCH `/sips/sensors.json`
-- [ ] LDR analog read (GPIO 32) + averaging -> `/sips/sensors/light/intensity`
-- [ ] DHT22 (GPIO 4) -> `/sips/sensors/air/{temperature,humidity}`
-- [ ] pH Air (pin PO, GPIO 34 ADC1) + kalibrasi -> `/sips/sensors/water/ph`
-- [ ] Soil 7-in-1 RS485 (RO=16, DI=17, DE/RE=5) -> `/sips/sensors/soil/*`
-- [ ] Non-blocking WiFi, TLS reuse, fail counter
+- [x] Sketch baru: sensor-only, kirim 1x PATCH `/sips/sensors.json` tiap 5 detik (compile lulus; uji board pending)
+- [x] LDR analog read (GPIO 32) + averaging -> `/sips/sensors/light/intensity`
+- [x] DHT22 (GPIO 4) -> `/sips/sensors/air/{temperature,humidity}`
+- [x] pH Air (pin PO, GPIO 34 ADC1) -> `/sips/sensors/water/ph` (compile lulus; kalibrasi pH hardware pending)
+- [x] Soil 7-in-1 RS485 (RO=16, DI=17, DE/RE=5) -> `/sips/sensors/soil/*`
+- [x] Non-blocking WiFi, TLS/HTTP client reuse, fail counter/reconnect handling
 
 ### ESP2 Firmware (baru)
-- [ ] Sketch baru: actuator-only
-- [ ] Baca /master tiap 3 detik
-- [ ] Mode AUTO: baca /sips/sensors, histeresis Water Pump (GPIO 18) & Mist Maker (GPIO 19)
-- [ ] Mode MANUAL: baca /sips/actuators, terapkan semua relay
-- [ ] Drainase state machine (Relay A=GPIO 5, Relay B=GPIO 21, LS A=GPIO 13, LS B=GPIO 12, timeout 10s, interlock)
-- [ ] Isi Air solenoid relay (GPIO 17, manual only)
-- [ ] Fail-safe: matikan pompa jika WiFi putus > 30s
-- [ ] Upload drain_state ke Firebase saat berubah
+- [x] Sketch actuator-only (compile lulus; uji board pending)
+- [x] Baca /master, /sips/sensors, /sips/actuators tiap 3 detik
+- [x] Mode AUTO: baca /sips/sensors, histeresis Water Pump (GPIO 18) & Mist Maker (GPIO 19)
+- [x] Mode MANUAL: baca /sips/actuators, terapkan semua relay active LOW
+- [x] Drainase state machine (Relay A=GPIO 5, Relay B=GPIO 21, LS A=GPIO 13, LS B=GPIO 12, timeout 10s, interlock/dead-time 150ms)
+- [x] Isi Air solenoid relay (GPIO 17, manual only)
+- [x] Fail-safe: matikan pompa jika WiFi putus > 30s
+- [x] Upload drain_state ke Firebase saat berubah
 
 ### Flutter App
 - [ ] Tampilkan sensor LDR (cahaya)

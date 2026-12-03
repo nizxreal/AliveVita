@@ -9,7 +9,7 @@ Repo: `https://github.com/nizxreal/AliveVita.git` (branch `main`)
 | Role | Folder Fokus | Kebutuhan Secret | Verifikasi Sebelum Push |
 |------|--------------|------------------|-------------------------|
 | `flutter` | `lib/`, `assets/`, `test/`, `android/`, `pubspec.yaml` | `android/app/google-services.json` | `flutter analyze --no-fatal-infos && flutter test` |
-| `esp32` | `firmware_esp32_alive/`, `esp_linoplantsystem/` | `firmware_esp32_alive/secrets.h` | Compile di Arduino IDE / cek syntax |
+| `esp32` | `firmware_esp32_alive/`, `esp_linoplantsystem/` | `secrets.h` lokal per sketch ESP1/ESP2 | `python3 setup.py --role esp32 --verify`, contract tests, compile kedua sketch Arduino |
 | `rpi` | `rpi_backend/` | `rpi_backend/.env` | `python3 -m py_compile rpi_backend/*.py && bash -n rpi_backend/run_all.sh` |
 | `root` (semua) | `HERMES.md`, `CHANGELOG.md`, `setup.py`, `RENCANA_2ESP.md`, `BOOKMARK.md` | — | — |
 
@@ -19,16 +19,16 @@ Aturan anti-konflik:
 - Jalankan `python3 setup.py --role <esp32|flutter|rpi|all>` (atau `python3 setup.py` lalu pilih role) setelah clone untuk menyimpan `.alive_role`, menyaring folder via sparse-checkout, dan menyiapkan environment khusus role tersebut.
 - Cek kelolosan komponen kapan saja dengan `python3 setup.py --verify`.
 
-## 2. Kondisi & Persentase Progres Kode (Update Terakhir: 2026-12-02)
+## 2. Kondisi & Persentase Progres Kode (Update Terakhir: 2026-12-03)
 
 | Komponen | Progres | Status Saat Ini | Target Berikutnya |
 |----------|---------|-----------------|-------------------|
 | Flutter App (`lib/`) | 90% | Rebranding ALIVE selesai, UI sensor LDR (fallback random) + pH Air + kontrol Solenoid & Drainase siap, `flutter analyze` & `flutter test` 0 error | Uji integrasi live dengan ESP1 & ESP2 setelah firmware 2-node aktif |
-| ESP32 Firmware (`firmware_esp32_alive/`) | 55% | Firmware 1-ESP32 stabil (DHT22 + RS485 7-in-1 + 2 relay), template `secrets.h.example` siap | Pisah jadi 2 node (ESP1 Sensor + ESP2 Actuator + state machine drainase + limit switch) |
+| ESP32 Firmware (`firmware_esp32_alive/`, `esp_linoplantsystem/`) | 70% | Firmware terpisah ESP1 sensor-only + ESP2 actuator-only; kedua sketch compile ESP32, Wi-Fi non-blocking, reusable WiFiClientSecure + HTTPClient. Kontrak RTDB tetap; GPIO34 PO dikonfirmasi pH air | Flash dan uji hardware dua board, kalibrasi pH, verifikasi relay/limit switch serta AUTO/MANUAL dan fail-safe live; integrasi akhir Flutter/RPi |
 | RPi Backend (`rpi_backend/`) | 90% | Display Pygame 3 mood, Voice Assistant, Gemini hybrid intent, `firebase_client.py` selaras kontrak global (LDR, pH Air, Fill Valve, Drainase) | Uji deploy live saat RPi menyala + tambah intent suara solenoid/drainase bila perlu |
 | Integrasi & Tooling Repo | 90% | Monorepo clean, `setup.py` + brankas `secrets.enc` + panduan `HERMES.md` | Push `secrets.enc` & uji sparse-checkout oleh tim |
 
-**Total Progres Keseluruhan ALIVE: ~79%**
+**Total Progres Keseluruhan ALIVE: ~85%**
 
 Aturan hitung persentase saat update:
 - Naikkan persentase komponen hanya jika kode sudah terverifikasi lolos test/compile.

@@ -2,6 +2,13 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-03] - [esp32] Implement firmware terpisah ESP1 Sensor dan ESP2 Actuator
+- `firmware_esp32_alive/firmware_esp32_alive.ino`: ESP1 sensor-only (DHT22 GPIO 4, RS485 GPIO 5/16/17, pH Air GPIO 34 -> `/sips/sensors/water/ph`, LDR GPIO 32 -> `/sips/sensors/light/intensity`); satu PATCH `/sips/sensors.json` per interval 5 detik.
+- `esp_linoplantsystem/firmware_esp32_sips/firmware_esp32_sips.ino`: ESP2 actuator-only (relay active LOW, AUTO pump dari sensor RTDB, MANUAL fill valve/drainase, state machine drain 150ms interlock/dead-time dan timeout 10 detik, fail-safe pompa setelah Wi-Fi putus >30 detik).
+- Kedua sketch memakai ulang satu `WiFiClientSecure` + `HTTPClient` dan koneksi Wi-Fi non-blocking. `setup.py` menyiapkan template `secrets.h` lokal untuk kedua node dan verifikasi memeriksa kedua sketch.
+- Verifikasi: 5 contract tests lulus; `python3 setup.py --role esp32 --verify` lulus; kedua sketch compile dengan Arduino CLI untuk `esp32:esp32:esp32` (ESP32 core 3.3.12; DHT 1.4.7; ModbusMaster 2.0.1). Peringatan compile yang muncul hanya dari kode library ModbusMaster.
+- Kontrak Firebase tidak berubah. Fungsi PO GPIO 34 dikonfirmasi pH air; `/sips/sensors/water/ph` selaras dengan update Flutter/RPi terbaru.
+
 ## [2026-12-03] - [esp32/flutter/rpi] Tetapkan GPIO 34 sebagai pH Air (/sips/sensors/water/ph)
 - Konfirmasi pin `PO` GPIO 34 di ESP1 sebagai **pH Air** (`/sips/sensors/water/ph`) di `RENCANA_2ESP.md`, `HERMES.md`, `lib/firebase_config.dart`, `lib/firebase_service.dart`, `lib/main.dart`, dan `rpi_backend/firebase_client.py`.
 - Menghapus placeholder `water_level` dari kontrak global agar tidak membingungkan; sensor baru ESP1 adalah LDR (GPIO 32 -> `/sips/sensors/light/intensity`) dan pH Air (GPIO 34 -> `/sips/sensors/water/ph`).
