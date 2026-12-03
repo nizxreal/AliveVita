@@ -95,6 +95,21 @@ class FirebaseRTDB:
     def set_mist_pump(self, state):
         return self.patch(ACTUATORS_PATH, {"mist_pump": bool(state)})
 
+    def set_fill_valve(self, state):
+        """Kontrol solenoid pengisian air (/sips/actuators/fill_valve)."""
+        return self.patch(ACTUATORS_PATH, {"fill_valve": bool(state)})
+
+    def set_drain_cmd(self, cmd):
+        """Kirim perintah drainase: open | close | stop (/sips/actuators/drain_cmd)."""
+        if cmd not in ("open", "close", "stop"):
+            raise ValueError(f"Perintah drainase tidak valid: {cmd}")
+        return self.patch(ACTUATORS_PATH, {"drain_cmd": cmd})
+
+    def get_drain_state(self):
+        """Baca status drainase (/sips/actuators/drain_state)."""
+        act = self.get_actuators()
+        return act.get("drain_state", "unknown")
+
     def log_command(self, text, action, success=True):
         """Simpan riwayat perintah ke Firebase (opsional, gagal tidak fatal)."""
         import datetime
@@ -118,6 +133,8 @@ SENSOR_LABELS = {
     "soil_moisture": ("kelembapan tanah", "persen"),
     "soil_ph": ("pH tanah", ""),
     "water_ph": ("pH air", ""),
+    "water_level": ("ketinggian air", "persen"),
+    "light_intensity": ("intensitas cahaya", "lux"),
 }
 
 RANGES = {
@@ -126,6 +143,8 @@ RANGES = {
     "soil_moisture": (40, 70),
     "soil_ph": (6.0, 7.0),
     "water_ph": (6.0, 7.5),
+    "water_level": (35, 90),
+    "light_intensity": (800, 3500),
 }
 
 
@@ -134,17 +153,20 @@ def describe_sensors(sensors):
     if not sensors:
         return "Belum ada data sensor dari ESP32. Pastikan ESP32 sudah terhubung."
 
-    # Support struktur nested dari ESP32 (/sips/sensors/air dan soil)
+    # Support struktur nested global (/sips/sensors/air, soil, water, light)
     flat = {}
-    if 'air' in sensors or 'soil' in sensors or 'water' in sensors:
-        air = sensors.get('air', {})
-        soil = sensors.get('soil', {})
-        water = sensors.get('water', {})
-        flat['temperature'] = air.get('temperature')
-        flat['humidity'] = air.get('humidity')
-        flat['soil_moisture'] = soil.get('moisture')
-        flat['soil_ph'] = soil.get('ph')
-        flat['water_ph'] = water.get('ph')
+    if any(k in sensors for k in ("air", "soil", "water", "light")):
+        air = sensors.get("air") or {}
+        soil = sensors.get("soil") or {}
+        water = sensors.get("water") or {}
+        light = sensors.get("light") or {}
+        flat["temperature"] = air.get("temperature")
+        flat["humidity"] = air.get("humidity")
+        flat["soil_moisture"] = soil.get("moisture")
+        flat["soil_ph"] = soil.get("ph")
+        flat["water_ph"] = water.get("ph")
+        flat["water_level"] = water.get("level")
+        flat["light_intensity"] = light.get("intensity")
     else:
         flat = sensors
 

@@ -2,6 +2,11 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-03] - [rpi/flutter] Selaraskan path Firebase RTDB global di RPi, Flutter, dan ESP32
+- `rpi_backend/firebase_client.py`: tambah `set_fill_valve()`, `set_drain_cmd()`, `get_drain_state()`, serta parsing `water.level` & `light.intensity` di `describe_sensors()`.
+- `lib/firebase_config.dart`: dokumentasikan struktur JSON RTDB global (`/master`, `/sips/sensors/*`, `/sips/actuators/*`).
+- Kontrak path global kini seragam di Flutter App (`lib/firebase_service.dart`), RPi Backend (`rpi_backend/firebase_client.py`), dan rencana 2-ESP32 (`HERMES.md`, `RENCANA_2ESP.md`).
+
 ## [2026-12-03] - [esp32/docs] Sinkronkan checklist bagian 6 RENCANA_2ESP.md dengan pinout final
 - Memperbaiki konflik pin lama di checklist ESP1/ESP2 `RENCANA_2ESP.md` agar konsisten: LDR GPIO 32 (`/sips/sensors/light/intensity`), PO Water Level GPIO 34 (`/sips/sensors/water/level`), Solenoid GPIO 17, Drainase GPIO 5/21 & LS GPIO 13/12.
 

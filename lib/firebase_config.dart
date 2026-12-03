@@ -17,18 +17,25 @@ import 'package:firebase_core/firebase_core.dart';
 ///    }
 /// 7. Copy your Firebase project values below.
 ///
-/// EXPECTED REALTIME DATABASE STRUCTURE:
+/// EXPECTED REALTIME DATABASE STRUCTURE (GLOBAL: Flutter + RPi + 2-ESP32):
 /// {
+///   "master": true,
 ///   "sips": {
 ///     "sensors": {
-///       "temperature": 27.5,
-///       "humidity": 62.0,
-///       "soil_moisture": 75.0,
-///       "soil_ph": 6.5
+///       "air": { "temperature": 27.5, "humidity": 62.0 },
+///       "soil": {
+///         "moisture": 75.0, "temperature": 26.0, "ec": 420,
+///         "ph": 6.5, "nitrogen": 30, "phosphorus": 20, "potassium": 25
+///       },
+///       "water": { "ph": 7.0, "level": 72.0 },
+///       "light": { "intensity": 1850 }
 ///     },
 ///     "actuators": {
 ///       "water_pump": false,
-///       "mist_pump": false
+///       "mist_pump": false,
+///       "fill_valve": false,
+///       "drain_cmd": "stop",
+///       "drain_state": "unknown"
 ///     }
 ///   }
 /// }

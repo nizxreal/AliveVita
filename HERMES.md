@@ -25,7 +25,7 @@ Aturan anti-konflik:
 |----------|---------|-----------------|-------------------|
 | Flutter App (`lib/`) | 90% | Rebranding ALIVE selesai, UI sensor LDR & Water Level (fallback random) + kontrol Solenoid & Drainase siap, `flutter analyze` & `flutter test` 0 error | Uji integrasi live dengan ESP1 & ESP2 setelah firmware 2-node aktif |
 | ESP32 Firmware (`firmware_esp32_alive/`) | 55% | Firmware 1-ESP32 stabil (DHT22 + RS485 7-in-1 + 2 relay), template `secrets.h.example` siap | Pisah jadi 2 node (ESP1 Sensor + ESP2 Actuator + state machine drainase + limit switch) |
-| RPi Backend (`rpi_backend/`) | 85% | Display Pygame 3 mood, Voice Assistant, Gemini hybrid intent, `run_all.sh` portabel | Sinkronisasi kontrol baru jika `RENCANA_2ESP.md` aktif |
+| RPi Backend (`rpi_backend/`) | 90% | Display Pygame 3 mood, Voice Assistant, Gemini hybrid intent, `firebase_client.py` selaras kontrak global (LDR, Water Level, Fill Valve, Drainase) | Uji deploy live saat RPi menyala + tambah intent suara solenoid/drainase bila perlu |
 | Integrasi & Tooling Repo | 90% | Monorepo clean, `setup.py` + brankas `secrets.enc` + panduan `HERMES.md` | Push `secrets.enc` & uji sparse-checkout oleh tim |
 
 **Total Progres Keseluruhan ALIVE: ~79%**
