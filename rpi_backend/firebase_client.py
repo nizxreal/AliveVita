@@ -10,6 +10,7 @@ Pakai REST API langsung (tanpa firebase-admin SDK) supaya ringan di Raspberry Pi
 """
 
 import os
+import threading
 import requests
 
 try:
@@ -37,7 +38,15 @@ class FirebaseRTDB:
     def __init__(self, base_url=None, timeout=TIMEOUT):
         self.base_url = (base_url or os.getenv("FIREBASE_URL") or DEFAULT_URL).rstrip("/")
         self.timeout = timeout
-        self.session = requests.Session()
+        self._local = threading.local()
+
+    @property
+    def session(self):
+        sess = getattr(self._local, "session", None)
+        if sess is None:
+            sess = requests.Session()
+            self._local.session = sess
+        return sess
 
     # ---------- helper ----------
     def _url(self, path):
@@ -109,6 +118,18 @@ class FirebaseRTDB:
         """Baca status drainase (/sips/actuators/drain_state)."""
         act = self.get_actuators()
         return act.get("drain_state", "unknown")
+
+    def stop_all_actuators(self):
+        """Matikan semua aktuator dan hentikan drainase dalam satu PATCH."""
+        return self.patch(
+            ACTUATORS_PATH,
+            {
+                "water_pump": False,
+                "mist_pump": False,
+                "fill_valve": False,
+                "drain_cmd": "stop",
+            },
+        )
 
     def log_command(self, text, action, success=True):
         """Simpan riwayat perintah ke Firebase (opsional, gagal tidak fatal)."""

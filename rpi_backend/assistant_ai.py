@@ -227,7 +227,13 @@ async def _run_pump_timed(db: FirebaseRTDB, target: str, duration: int):
     setter = db.set_mist_pump if is_mist else db.set_water_pump
     try:
         await asyncio.to_thread(setter, True)
-        await asyncio.sleep(duration)
+        remaining = duration
+        while remaining > 0:
+            step = min(5, remaining)
+            await asyncio.sleep(step)
+            remaining -= step
+            if remaining > 0 and not await asyncio.to_thread(db.get_master):
+                break
     except Exception as e:
         print(f"(Error jadwal pompa ON: {e})")
     finally:
@@ -305,7 +311,15 @@ async def main():
                 await speak("Baik, sistem dinonaktifkan. Sampai jumpa!")
                 break
 
-            if intent["type"] == "actuator":
+            if intent["type"] == "stop_all":
+                await asyncio.to_thread(db.stop_all_actuators)
+                await speak("Semua pompa, solenoid, dan drainase dihentikan.")
+
+            elif intent["type"] == "master":
+                await asyncio.to_thread(db.set_master, intent["auto"])
+                await speak("Sistem diubah ke mode otomatis." if intent["auto"] else "Sistem diubah ke mode manual.")
+
+            elif intent["type"] == "actuator":
                 if intent["target"] == "water":
                     await asyncio.to_thread(db.set_water_pump, intent["state"])
                     await speak("Pompa air penyiraman dinyalakan." if intent["state"] else "Pompa air penyiraman dimatikan.")

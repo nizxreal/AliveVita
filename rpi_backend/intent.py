@@ -2,7 +2,9 @@
 
 STOP_WORDS = ("keluar", "berhenti", "selesai", "stop")
 GREETING_WORDS = ("halo", "hai", "hello", "hy", "selamat", "pagi", "siang", "sore", "malam", "apa kabar", "kabar")
-SENSOR_WORDS = ("status tanaman", "kondisi tanaman", "suhu", "kelembapan", "kelembaban", "ph", "sensor", "data sensor")
+SENSOR_WORDS = ("status tanaman", "kondisi tanaman", "suhu", "kelembapan", "kelembaban", "ph", "cahaya", "ldr", "intensitas", "ph air", "nutrisi", "ec", "npk", "sensor", "data sensor")
+MASTER_WORDS = ("mode otomatis", "mode auto", "mode manual", "ubah ke auto", "ubah ke otomatis", "ubah ke manual", "cek mode", "status mode")
+STOP_ALL_WORDS = ("matikan semua", "matikan semuanya", "stop semua", "hentikan semua", "nonaktifkan semua")
 WATER_PUMP_WORDS = ("pompa air", "pompa penyiraman", "siram", "penyiraman")
 MIST_PUMP_WORDS = ("pompa kabut", "pompa pengkabutan", "mist")
 FILL_VALVE_WORDS = ("isi air", "solenoid", "pengisian air", "kran air")
@@ -33,7 +35,7 @@ CHAT_WORDS = (
     "galau", "cemberut", "gebetan"
 )
 ACTUATOR_QUERY_WORDS = ("aktuator", "pompa", "status", "kondisi", "cek")
-PLANT_CONTEXT_WORDS = ("tanaman", "sensor", "suhu", "kelembapan", "ph", "pompa", "siram", "air", "kabut", "cahaya", "ldr", "drainase", "solenoid")
+PLANT_CONTEXT_WORDS = ("tanaman", "sensor", "suhu", "kelembapan", "ph", "pompa", "siram", "air", "kabut", "cahaya", "ldr", "drainase", "solenoid", "semua", "mode", "otomatis", "manual")
 UNKNOWN_REPLY = "Bisa ulangi pertanyaannya?"
 
 
@@ -46,6 +48,16 @@ def route_intent(text: str) -> dict:
     if any(w in t for w in GREETING_WORDS):
         if not any(w in t for w in PLANT_CONTEXT_WORDS):
             return {"type": "chat", "query": t}
+
+    if any(w in t for w in STOP_ALL_WORDS):
+        return {"type": "stop_all"}
+
+    if any(w in t for w in MASTER_WORDS):
+        if "manual" in t:
+            return {"type": "master", "auto": False}
+        if "otomatis" in t or "auto" in t:
+            return {"type": "master", "auto": True}
+        return {"type": "master_status"}
 
     if any(w in t for w in SENSOR_WORDS):
         return {"type": "sensor"}
@@ -90,6 +102,9 @@ def local_answer(intent: dict, db) -> str | None:
     if kind == "drain_status":
         state = db.get_drain_state()
         return f"Status drainase sekarang {state}."
+    if kind == "master_status":
+        is_auto = db.get_master()
+        return f"Sistem sekarang dalam mode {'AUTO' if is_auto else 'MANUAL'}."
     if kind == "chat":
         q = intent["query"]
         # Perawatan dasar & kondisi tanaman
@@ -114,7 +129,7 @@ def local_answer(intent: dict, db) -> str | None:
         if "latensi" in q or "latency" in q or "kecepatan" in q or "berapa" in q:
             return "Latensi respon sistem sekitar satu sampai dua detik untuk perintah suara lokal, dan kurang dari satu detik bila dioperasikan lewat layar sentuh."
         if "sensor apa saja" in q or ("daftar" in q and "sensor" in q):
-            return "Sistem menggunakan sensor kelembapan tanah, suhu dan kelembapan udara DHT, serta sensor pH tanah untuk memantau kelayakan media tanam secara komprehensif."
+            return "Sistem menggunakan sensor kelembapan tanah, suhu dan kelembapan udara DHT22, pH tanah, pH air, dan sensor intensitas cahaya LDR untuk memantau kondisi tanaman."
 
         # Pertanyaan Teknis Dasar / Tingkat SMA-SMK
         if "fungsi utama" in q or "tujuan alat" in q:

@@ -2,6 +2,12 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-04] - [rpi] Upgrade thread-safety, intent suara (master/stop_all/LDR), dan display Pygame
+- `rpi_backend/firebase_client.py`: pakai `threading.local()` untuk `requests.Session` agar aman multi-thread, serta tambah `stop_all_actuators()`.
+- `rpi_backend/intent.py` & `rpi_backend/assistant_ai.py`: tambah intent suara `master` (`AUTO`/`MANUAL`/`cek mode`), `stop_all`, keyword sensor `cahaya`/`ldr`/`ph air`/`ec`/`npk`, update jawaban daftar sensor, serta cek mode `master` tiap 5 detik di `_run_pump_timed()`.
+- `rpi_backend/display_ekspresi_pygame.py`: gabung GET `sensors`+`actuators` ke `/sips`, masukkan seluruh update state ke `self.lock`, sertakan `wph` & `drain_state == 'error'` ke kalkulasi mood, rapikan tombol modal Masking, dan pakai `SRCALPHA` `dim_overlay`.
+- Verifikasi: `python3 setup.py --role rpi --verify`, `py_compile`, `bash -n run_all.sh`, dan assert test `intent.py`/`firebase_client.py` lulus.
+
 ## [2026-12-04] - [flutter/rpi] Optimasi RTDB REST fallback Flutter, UI loading/schedule, dan latency Voice Assistant RPi
 - `lib/firebase_service.dart`, `lib/firebase_config.dart`, `lib/main.dart`: tambah `keepSynced(true)` dan `fetchSnapshotRest()` sebagai fallback cepat sebelum WebSocket RTDB terhubung, serta sinkronisasi `drainCmd`.
 - `lib/loadingscreen.dart`, `lib/loginscreen.dart`, `lib/schedule_page.dart`: perhalus animasi loading, transisi login, dan tampilan halaman jadwal.

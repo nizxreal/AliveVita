@@ -195,7 +195,7 @@ class FirebaseSync:
     def __init__(self):
         self.db = FirebaseRTDB()
         self.lock = threading.Lock()
-        self.sensors = {'t': 0, 'h': 0, 'sm': 0, 'ph': 0, 'wph': 7.0}
+        self.sensors = {'t': 0, 'h': 0, 'sm': 0, 'ph': 0, 'wph': 7.0, 'ldr': 0}
         self.st_txt = 'Menghubungkan...'
         self.st_col = (140, 148, 160)
         self.mood = 'neutral'
@@ -212,34 +212,48 @@ class FirebaseSync:
     def _run(self):
         while self.running:
             try:
-                s = self.db.get_sensors() or {}
+                sips = self.db.get("sips") or {}
+                s = sips.get('sensors') or {}
+                act = sips.get('actuators') or {}
+                master_val = bool(self.db.get_master())
+
                 air = s.get('air', {})
                 soil = s.get('soil', {})
                 water = s.get('water', {})
                 light = s.get('light', {})
+                sensors_new = {
+                    't': float(air.get('temperature', s.get('temperature', 0))),
+                    'h': float(air.get('humidity', s.get('humidity', 0))),
+                    'sm': float(soil.get('moisture', s.get('soil_moisture', 0))),
+                    'ph': float(soil.get('ph', s.get('soil_ph', 0))),
+                    'wph': float(water.get('ph', s.get('water_ph', 7.0))),
+                    'ldr': float(light.get('intensity', s.get('light_intensity', 0))),
+                }
+                drain_state = str(act.get('drain_state', 'unknown')).lower()
+                score = (
+                    (25 if 20 <= sensors_new['t'] <= 32 else 0)
+                    + (25 if 50 <= sensors_new['h'] <= 85 else 0)
+                    + (25 if sensors_new['sm'] >= 40 else 0)
+                    + (25 if 5.5 <= sensors_new['ph'] <= 7.5 else 0)
+                )
+                if drain_state == 'error':
+                    mood = 'critical'
+                elif sensors_new['wph'] < 5.5 or sensors_new['wph'] > 8.0:
+                    mood = 'thirsty' if score >= 40 else 'critical'
+                else:
+                    mood = 'happy' if score >= 75 else 'thirsty' if score >= 40 else 'critical'
+
                 with self.lock:
-                    self.sensors = {
-                        't': float(air.get('temperature', s.get('temperature', 0))),
-                        'h': float(air.get('humidity', s.get('humidity', 0))),
-                        'sm': float(soil.get('moisture', s.get('soil_moisture', 0))),
-                        'ph': float(soil.get('ph', s.get('soil_ph', 0))),
-                        'wph': float(water.get('ph', s.get('water_ph', 7.0))),
-                        'ldr': float(light.get('intensity', s.get('light_intensity', 0)))
-                    }
-                    score = ((25 if 20 <= self.sensors['t'] <= 32 else 0) + (25 if 50 <= self.sensors['h'] <= 85 else 0) +
-                             (25 if self.sensors['sm'] >= 40 else 0) + (25 if 5.5 <= self.sensors['ph'] <= 7.5 else 0))
-                    # Mapping baru: Happy >= 75, Thirsty >= 40, Critical < 40
-                    self.mood = 'happy' if score >= 75 else 'thirsty' if score >= 40 else 'critical'
-                    self.st_txt = MOOD_COLORS[self.mood]['status']
-                    self.st_col = MOOD_COLORS[self.mood]['status_color']
-                
-                act = self.db.get_actuators() or {}
-                self.water_pump = bool(act.get('water_pump', False))
-                self.mist_pump = bool(act.get('mist_pump', False))
-                self.fill_valve = bool(act.get('fill_valve', False))
-                self.drain_cmd = str(act.get('drain_cmd', 'stop')).lower()
-                self.drain_state = str(act.get('drain_state', 'unknown')).lower()
-                self.master = bool(self.db.get_master())
+                    self.sensors = sensors_new
+                    self.mood = mood
+                    self.st_txt = MOOD_COLORS[mood]['status']
+                    self.st_col = MOOD_COLORS[mood]['status_color']
+                    self.water_pump = bool(act.get('water_pump', False))
+                    self.mist_pump = bool(act.get('mist_pump', False))
+                    self.fill_valve = bool(act.get('fill_valve', False))
+                    self.drain_cmd = str(act.get('drain_cmd', 'stop')).lower()
+                    self.drain_state = drain_state
+                    self.master = master_val
             except Exception:
                 pass
             time.sleep(2.5)
@@ -331,10 +345,12 @@ def main():
     # Modal Masking elements
     modal_masking_rect = pygame.Rect(202, 90, 620, 390)
     btn_masking_toggle = pygame.Rect(242, 165, 540, 52)
-    btn_mood_happy = pygame.Rect(242, 245, 122, 65)
-    btn_mood_thirsty = pygame.Rect(520, 245, 122, 65)
-    btn_mood_critical = pygame.Rect(659, 245, 122, 65)
+    btn_mood_happy = pygame.Rect(242, 245, 168, 65)
+    btn_mood_thirsty = pygame.Rect(428, 245, 168, 65)
+    btn_mood_critical = pygame.Rect(614, 245, 168, 65)
     btn_close_masking = pygame.Rect(412, 395, 200, 48)
+    dim_overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    dim_overlay.fill((0, 0, 0, 125))
 
     fb = FirebaseSync()
     last_log_update = 0.0
@@ -527,7 +543,7 @@ def main():
 
         # Modal Siram Manual
         if show_manual_modal:
-            pygame.draw.rect(screen, (0,0,0,120), (0,0,WIDTH,HEIGHT))
+            screen.blit(dim_overlay, (0, 0))
             pygame.draw.rect(screen, (255,255,255), manual_modal_rect, border_radius=18)
             screen.blit(f_modal_title.render('Kontrol Manual Aktuator', True, (35, 40, 50)), (232, 112))
             btn_w.draw(screen, f_btn, dt); btn_m.draw(screen, f_btn, dt)
@@ -539,7 +555,7 @@ def main():
 
         # Modal Masking Ekspresi
         if show_masking_modal:
-            pygame.draw.rect(screen, (0, 0, 0, 130), (0, 0, WIDTH, HEIGHT))
+            screen.blit(dim_overlay, (0, 0))
             pygame.draw.rect(screen, (255, 255, 255), modal_masking_rect, border_radius=18)
             pygame.draw.rect(screen, (200, 205, 215), modal_masking_rect, 2, border_radius=18)
 
@@ -589,7 +605,7 @@ def main():
 
         # Modal Log Asisten AI
         if show_log_modal:
-            pygame.draw.rect(screen, (0, 0, 0, 140), (0, 0, WIDTH, HEIGHT))
+            screen.blit(dim_overlay, (0, 0))
             log_box = pygame.Rect(80, 35, 864, 530)
             pygame.draw.rect(screen, (24, 28, 35), log_box, border_radius=16)
             pygame.draw.rect(screen, (50, 60, 75), log_box, 2, border_radius=16)
