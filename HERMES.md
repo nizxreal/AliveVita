@@ -19,16 +19,16 @@ Aturan anti-konflik:
 - Jalankan `python3 setup.py --role <esp32|flutter|rpi|all>` (atau `python3 setup.py` lalu pilih role) setelah clone untuk menyimpan `.alive_role`, menyaring folder via sparse-checkout, dan menyiapkan environment khusus role tersebut.
 - Cek kelolosan komponen kapan saja dengan `python3 setup.py --verify`.
 
-## 2. Kondisi & Persentase Progres Kode (Update Terakhir: 2026-12-03)
+## 2. Kondisi & Persentase Progres Kode (Update Terakhir: 2026-12-04)
 
 | Komponen | Progres | Status Saat Ini | Target Berikutnya |
 |----------|---------|-----------------|-------------------|
-| Flutter App (`lib/`) | 90% | Rebranding ALIVE selesai, UI sensor LDR (fallback random) + pH Air + kontrol Solenoid & Drainase siap, `flutter analyze` & `flutter test` 0 error | Uji integrasi live dengan ESP1 & ESP2 setelah firmware 2-node aktif |
+| Flutter App (`lib/`) | 92% | Rebranding ALIVE selesai, UI sensor LDR + pH Air + kontrol Solenoid & Drainase + REST snapshot fallback & optimasi loading/schedule siap, `flutter analyze` & `flutter test` 0 error | Uji integrasi live dengan ESP1 & ESP2 setelah firmware 2-node aktif |
 | ESP32 Firmware (`firmware_esp32_alive/`, `esp_linoplantsystem/`) | 75% | Firmware terpisah ESP1 sensor-only + ESP2 actuator-only; kedua sketch compile ESP32, Wi-Fi non-blocking, reusable WiFiClientSecure + HTTPClient, `FAIL_RESET_LIMIT` recovery, dan ringkasan Serial Monitor ESP1 rapi. Kontrak RTDB & integrasi APK teruji | Flash dan uji hardware dua board, kalibrasi pH, verifikasi relay/limit switch serta AUTO/MANUAL dan fail-safe live; integrasi akhir Flutter/RPi |
-| RPi Backend (`rpi_backend/`) | 95% | Display Pygame 3 mood + LDR, Voice Assistant + intent Solenoid & Drainase + rebranding ALIVE, `firebase_client.py` selaras kontrak global | Uji deploy live saat RPi menyala |
+| RPi Backend (`rpi_backend/`) | 96% | Display Pygame 3 mood + LDR, Voice Assistant (low-latency 16kHz + in-process edge-tts + thinking_budget=0) + intent Solenoid & Drainase + rebranding ALIVE, `firebase_client.py` selaras kontrak global | Uji deploy live saat RPi menyala |
 | Integrasi & Tooling Repo | 90% | Monorepo clean, `setup.py` + brankas `secrets.enc` + panduan `HERMES.md` | Push `secrets.enc` & uji sparse-checkout oleh tim |
 
-**Total Progres Keseluruhan ALIVE: ~85%**
+**Total Progres Keseluruhan ALIVE: ~88%**
 
 Aturan hitung persentase saat update:
 - Naikkan persentase komponen hanya jika kode sudah terverifikasi lolos test/compile.

@@ -73,17 +73,22 @@ class GeminiRotator:
         prompt_content = f"Data Kondisi Sensor Terkini:\n{sensor_context}\n\nPengguna: {user_text}"
 
         attempts = max(1, len(self.keys))
+        gen_cfg_kwargs = {
+            "system_instruction": SYSTEM_PROMPT,
+            "temperature": 0.7,
+            "max_output_tokens": 120,
+        }
+        thinking_cls = getattr(types, "ThinkingConfig", None)
+        if thinking_cls is not None:
+            gen_cfg_kwargs["thinking_config"] = thinking_cls(thinking_budget=0)
+
         for _ in range(attempts):
             client = self.get_client()
             try:
                 response = client.models.generate_content(
                     model=self.model,
                     contents=prompt_content,
-                    config=types.GenerateContentConfig(
-                        system_instruction=SYSTEM_PROMPT,
-                        temperature=0.7,
-                        max_output_tokens=200,
-                    ),
+                    config=types.GenerateContentConfig(**gen_cfg_kwargs),
                 )
                 if response and response.text:
                     return response.text.strip()

@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'loginscreen.dart';
+import 'loadingscreen.dart';
 import 'firebase_service.dart';
 import 'gemini_service.dart';
 import 'ai_chat_page.dart';
@@ -62,10 +64,14 @@ class _MainPageState extends State<MainPage> {
   bool waterPumpReady = false;
   bool mistPumpReady = false;
   bool fillValveReady = false;
+  String drainCmd = 'stop';
   String drainState = 'unknown';
 
   // Connection status
   bool _isConnected = false;
+  bool _initialWaitDone = false;
+  bool _streamConnected = false;
+  Timer? _restFallbackTimer;
 
   @override
   void initState() {
@@ -74,9 +80,25 @@ class _MainPageState extends State<MainPage> {
     _geminiService = GeminiService();
     _geminiService.init();
 
+    _fetchRestSnapshot();
+    _restFallbackTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_streamConnected) {
+        _restFallbackTimer?.cancel();
+        return;
+      }
+      _fetchRestSnapshot();
+    });
+
+    Future.delayed(const Duration(seconds: 4), () {
+      if (!mounted || _isConnected) return;
+      setState(() => _initialWaitDone = true);
+    });
+
     // Listen to sensor data stream from Firebase
     _firebaseService.sensorStream.listen((data) {
       if (!mounted) return;
+      _streamConnected = true;
+      _restFallbackTimer?.cancel();
       setState(() {
         temperature = data.temperature;
         airHumidity = data.humidity;
@@ -98,11 +120,38 @@ class _MainPageState extends State<MainPage> {
         waterPumpReady = data.waterPump;
         mistPumpReady = data.mistPump;
         fillValveReady = data.fillValve;
+        drainCmd = data.drainCmd;
         drainState = data.drainState;
       });
     }, onError: (e) {
       debugPrint('Actuator stream error: $e');
     });
+  }
+
+  Future<void> _fetchRestSnapshot() async {
+    final snap = await _firebaseService.fetchSnapshotRest();
+    if (!mounted || snap == null) return;
+    setState(() {
+      temperature = snap.sensors.temperature;
+      airHumidity = snap.sensors.humidity;
+      soilMoisture = snap.sensors.soilMoisture;
+      soilPh = snap.sensors.soilPh;
+      waterPh = snap.sensors.waterPh;
+      lightIntensity = snap.sensors.lightIntensity;
+      isLightSimulated = snap.sensors.isLightSimulated;
+      waterPumpReady = snap.actuators.waterPump;
+      mistPumpReady = snap.actuators.mistPump;
+      fillValveReady = snap.actuators.fillValve;
+      drainCmd = snap.actuators.drainCmd;
+      drainState = snap.actuators.drainState;
+      _isConnected = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    _restFallbackTimer?.cancel();
+    super.dispose();
   }
 
   Map<String, dynamic> _getSensorContext() {
@@ -129,6 +178,10 @@ class _MainPageState extends State<MainPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (!_isConnected && !_initialWaitDone) {
+      return const LoadingScreen();
+    }
+
     final mood = _getPlantMood(soilMoisture);
 
     return Scaffold(
@@ -145,6 +198,7 @@ class _MainPageState extends State<MainPage> {
             waterPumpActive: waterPumpReady,
             mistPumpActive: mistPumpReady,
             fillValveActive: fillValveReady,
+            drainCmd: drainCmd,
             drainState: drainState,
           ),
           const NotesPage(),

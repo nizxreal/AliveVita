@@ -45,10 +45,11 @@ class _LoginScreenState extends State<LoginScreen> {
         PageRouteBuilder(
           pageBuilder: (context, anim, secAnim) => const LoadingScreen(
             nextScreen: MainPage(),
+            duration: Duration(milliseconds: 500),
           ),
           transitionsBuilder: (context, animation, secAnim, child) =>
               FadeTransition(opacity: animation, child: child),
-          transitionDuration: const Duration(milliseconds: 500),
+          transitionDuration: const Duration(milliseconds: 350),
         ),
       );
     } else {

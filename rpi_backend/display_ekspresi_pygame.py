@@ -39,6 +39,8 @@ class AnimatedFace:
         self.is_talking = False
         self.talk_phase = 0.0
         self.talk_strength = 0.0
+        self._blush_surf = pygame.Surface((70, 30), pygame.SRCALPHA)
+        self._last_blush_a = -1
 
     def apply_mood_targets(self, mood):
         if mood not in MOOD_COLORS: return
@@ -143,10 +145,12 @@ class AnimatedFace:
                 (int(ex - dx), int(brow_y - dy)), (int(ex + dx), int(brow_y + dy)), 8)
         blush_a = int(self.blush_alpha.current)
         if blush_a > 10:
-            blush_surf = pygame.Surface((70, 30), pygame.SRCALPHA)
-            pygame.draw.ellipse(blush_surf, (255, 105, 135, blush_a), (0, 0, 70, 30))
+            if abs(blush_a - self._last_blush_a) >= 4:
+                self._blush_surf.fill((0, 0, 0, 0))
+                pygame.draw.ellipse(self._blush_surf, (255, 105, 135, blush_a), (0, 0, 70, 30))
+                self._last_blush_a = blush_a
             for side in (-1, 1):
-                surface.blit(blush_surf,
+                surface.blit(self._blush_surf,
                     (int(self.cx + (side * (spacing + 35)) - 35) + shake_x, int(base_y + 40 - 15)))
         mouth_y, mw = base_y + 55, 70
         eff_open = max(self.mouth_open.current, self.talk_strength * 0.6)
@@ -197,6 +201,9 @@ class FirebaseSync:
         self.mood = 'neutral'
         self.water_pump = False
         self.mist_pump = False
+        self.fill_valve = False
+        self.drain_cmd = 'stop'
+        self.drain_state = 'unknown'
         self.master = True
         self.running = True
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -229,6 +236,9 @@ class FirebaseSync:
                 act = self.db.get_actuators() or {}
                 self.water_pump = bool(act.get('water_pump', False))
                 self.mist_pump = bool(act.get('mist_pump', False))
+                self.fill_valve = bool(act.get('fill_valve', False))
+                self.drain_cmd = str(act.get('drain_cmd', 'stop')).lower()
+                self.drain_state = str(act.get('drain_state', 'unknown')).lower()
                 self.master = bool(self.db.get_master())
             except Exception:
                 pass
@@ -240,12 +250,22 @@ class FirebaseSync:
     def set_mist_pump(self, state):
         threading.Thread(target=lambda: self.db.set_mist_pump(state), daemon=True).start()
 
+    def set_fill_valve(self, state):
+        threading.Thread(target=lambda: self.db.set_fill_valve(state), daemon=True).start()
+
+    def set_drain_cmd(self, cmd):
+        threading.Thread(target=lambda: self.db.set_drain_cmd(cmd), daemon=True).start()
+
     def set_master(self, state):
         threading.Thread(target=lambda: self.db.set_master(state), daemon=True).start()
 
     def snapshot(self):
         with self.lock:
-            return self.sensors, self.st_txt, self.st_col, self.mood, self.water_pump, self.mist_pump, self.master
+            return (
+                self.sensors, self.st_txt, self.st_col, self.mood,
+                self.water_pump, self.mist_pump, self.fill_valve,
+                self.drain_cmd, self.drain_state, self.master,
+            )
 
 def get_recent_logs(max_lines=14):
     log_path = '/tmp/assistant.log'
@@ -278,9 +298,12 @@ def main():
     f_log_title = pygame.font.SysFont('Arial', 20, True)
 
     face = AnimatedFace(512, 250)
-    btn_w = TouchButton((252, 230, 240, 75), 'Siram Air (Pompa)', (25, 118, 210), (220, 50, 50), '💧')
-    btn_m = TouchButton((532, 230, 240, 75), 'Semprot Mist', (0, 137, 123), (220, 50, 50), '🌫️')
-    btn_close_modal = pygame.Rect(412, 345, 200, 48)
+    manual_modal_rect = pygame.Rect(192, 95, 640, 385)
+    btn_w = TouchButton((232, 155, 260, 72), 'Siram Air (Pompa)', (25, 118, 210), (220, 50, 50), '💧')
+    btn_m = TouchButton((532, 155, 260, 72), 'Semprot Mist', (0, 137, 123), (220, 50, 50), '🌫️')
+    btn_fill = TouchButton((232, 245, 260, 72), 'Solenoid Isi Air', (30, 136, 229), (220, 50, 50), '🚰')
+    btn_drain = TouchButton((532, 245, 260, 72), 'Drainase (ON/OFF)', (46, 125, 50), (220, 50, 50), '🔄')
+    btn_close_modal = pygame.Rect(412, 415, 200, 46)
 
     btn_hamburger = pygame.Rect(20, 15, 52, 44)
     menu_open = False
@@ -325,7 +348,13 @@ def main():
         sys.exit(0)
 
     while True:
-        dt = clock.tick(FPS) / 1000.0
+        target_fps = (
+            24
+            if (face.is_talking or face.is_reacting or face.is_blinking
+                or menu_open or show_manual_modal or show_log_modal or show_masking_modal)
+            else 12
+        )
+        dt = clock.tick(target_fps) / 1000.0
         now = time.time()
 
         if show_log_modal and (now - last_log_update > 0.6):
@@ -369,7 +398,13 @@ def main():
                     elif btn_m.handle_touch(pos):
                         btn_m.is_active = not btn_m.is_active
                         fb.set_mist_pump(btn_m.is_active)
-                    elif btn_close_modal.collidepoint(pos) or not pygame.Rect(212, 110, 600, 310).collidepoint(pos):
+                    elif btn_fill.handle_touch(pos):
+                        btn_fill.is_active = not btn_fill.is_active
+                        fb.set_fill_valve(btn_fill.is_active)
+                    elif btn_drain.handle_touch(pos):
+                        btn_drain.is_active = not btn_drain.is_active
+                        fb.set_drain_cmd('open' if btn_drain.is_active else 'close')
+                    elif btn_close_modal.collidepoint(pos) or not manual_modal_rect.collidepoint(pos):
                         show_manual_modal = False
                     continue
 
@@ -409,7 +444,7 @@ def main():
                 elif 220 <= pos[1] < 420: face.react('poke')
 
         face.is_talking = os.path.exists('/tmp/smile_talking')
-        s, auto_st_txt, auto_st_col, auto_mood, wp, mp, current_master = fb.snapshot()
+        s, auto_st_txt, auto_st_col, auto_mood, wp, mp, fv, d_cmd, d_state, current_master = fb.snapshot()
         
         # Logika Masking vs Sensor
         if masking_enabled:
@@ -422,7 +457,8 @@ def main():
             st_col = auto_st_col
 
         face.set_mood(current_mood)
-        btn_w.is_active, btn_m.is_active = wp, mp
+        btn_w.is_active, btn_m.is_active, btn_fill.is_active = wp, mp, fv
+        btn_drain.is_active = (d_cmd == 'open') if d_cmd in ('open', 'close') else (d_state in ('open', 'opening'))
         bob_y = face.update(dt)
 
         screen.fill(BG_COLOR)
@@ -492,10 +528,14 @@ def main():
         # Modal Siram Manual
         if show_manual_modal:
             pygame.draw.rect(screen, (0,0,0,120), (0,0,WIDTH,HEIGHT))
-            pygame.draw.rect(screen, (255,255,255), (212, 110, 600, 310), border_radius=18)
+            pygame.draw.rect(screen, (255,255,255), manual_modal_rect, border_radius=18)
+            screen.blit(f_modal_title.render('Kontrol Manual Aktuator', True, (35, 40, 50)), (232, 112))
             btn_w.draw(screen, f_btn, dt); btn_m.draw(screen, f_btn, dt)
+            btn_fill.draw(screen, f_btn, dt); btn_drain.draw(screen, f_btn, dt)
+            drain_info = f_modal_sub.render(f"Status Drainase ESP2: {d_state.upper()}", True, (100, 105, 115))
+            screen.blit(drain_info, drain_info.get_rect(center=(WIDTH // 2, 360)))
             pygame.draw.rect(screen, (235,238,242), btn_close_modal, border_radius=10)
-            screen.blit(f_btn.render('Tutup', True, (60,65,75)), btn_close_modal.move(75, 15))
+            screen.blit(f_btn.render('Tutup', True, (60,65,75)), btn_close_modal.move(75, 13))
 
         # Modal Masking Ekspresi
         if show_masking_modal:

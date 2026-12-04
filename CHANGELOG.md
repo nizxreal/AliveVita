@@ -2,6 +2,12 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-04] - [flutter/rpi] Optimasi RTDB REST fallback Flutter, UI loading/schedule, dan latency Voice Assistant RPi
+- `lib/firebase_service.dart`, `lib/firebase_config.dart`, `lib/main.dart`: tambah `keepSynced(true)` dan `fetchSnapshotRest()` sebagai fallback cepat sebelum WebSocket RTDB terhubung, serta sinkronisasi `drainCmd`.
+- `lib/loadingscreen.dart`, `lib/loginscreen.dart`, `lib/schedule_page.dart`: perhalus animasi loading, transisi login, dan tampilan halaman jadwal.
+- `rpi_backend/assistant_ai.py`, `rpi_backend/llm_client.py`, `rpi_backend/display_ekspresi_pygame.py`: turunkan latency voice assistant (`SAMPLE_RATE=16000`, `SILENCE_TIMEOUT_SEC=0.55`, `edge_tts` in-process, `max_output_tokens=120`, `thinking_budget=0`) dan perbarui display Pygame.
+- Verifikasi: `flutter analyze --no-fatal-infos && flutter test` lulus (0 error); `python3 -m py_compile rpi_backend/*.py && bash -n rpi_backend/run_all.sh` lulus.
+
 ## [2026-12-03] - [esp32] Rapikan Serial Monitor ESP1 dan verifikasi integrasi RTDB dengan APK
 - `firmware_esp32_alive/firmware_esp32_alive.ino` (ESP1): tambah log IP Wi-Fi saat terhubung, log pembacaan per sensor, serta fungsi `printSensorSummary(bool patchOk)` agar output Serial Monitor tiap 5 detik rapi dan mudah dibaca.
 - Verifikasi: `python3 setup.py --role esp32 --verify` lulus; 5 contract tests lulus; kedua sketch lolos compile `arduino-cli` (`esp32:esp32:esp32`); kontrak RTDB `/master` & `/sips/*` teruji live dengan APK (skrip dummy sementara sudah dibersihkan). Kontrak RTDB tidak berubah.

@@ -1,21 +1,15 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
-import 'expecto_decorations.dart';
 
-/// Loading screen ALIVE (Aquaponics Life Intelligence & Vegetation Expression)
-///
-/// Cara pakai:
-///   home: LoadingScreen(nextScreen: const HomePage()),
+/// Skeleton loading page ALIVE sebelum masuk ke Dashboard.
 class LoadingScreen extends StatefulWidget {
-  /// Halaman tujuan setelah loading selesai (opsional).
   final Widget? nextScreen;
-
-  /// Lama loading.
   final Duration duration;
 
   const LoadingScreen({
     super.key,
     this.nextScreen,
-    this.duration = const Duration(seconds: 4),
+    this.duration = const Duration(seconds: 2),
   });
 
   @override
@@ -24,204 +18,136 @@ class LoadingScreen extends StatefulWidget {
 
 class _LoadingScreenState extends State<LoadingScreen>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
+  late final AnimationController _shimmerController;
+  Timer? _navTimer;
 
-  static const Color _gold = Color(0xFFD4A855);
+  static const Color _bg = Color(0xFFFDF7F5);
+  static const Color _maroon = Color(0xFF7B1030);
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(vsync: this, duration: widget.duration)
-      ..forward();
+    _shimmerController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    )..repeat();
 
-    _controller.addStatusListener((status) {
-      if (status == AnimationStatus.completed && widget.nextScreen != null) {
+    if (widget.nextScreen != null) {
+      _navTimer = Timer(widget.duration, () {
         if (!mounted) return;
         Navigator.of(context).pushReplacement(
           PageRouteBuilder(
             pageBuilder: (context, anim, secAnim) => widget.nextScreen!,
             transitionsBuilder: (context, animation, secAnim, child) =>
                 FadeTransition(opacity: animation, child: child),
-            transitionDuration: const Duration(milliseconds: 500),
+            transitionDuration: const Duration(milliseconds: 400),
           ),
         );
-      }
-    });
+      });
+    }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _navTimer?.cancel();
+    _shimmerController.dispose();
     super.dispose();
+  }
+
+  Widget _skeletonBox({
+    double? width,
+    required double height,
+    double radius = 14,
+  }) {
+    return AnimatedBuilder(
+      animation: _shimmerController,
+      builder: (context, _) {
+        final slide = _shimmerController.value * 2 - 0.5;
+        return Container(
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(radius),
+            gradient: LinearGradient(
+              begin: Alignment(slide - 1, -0.3),
+              end: Alignment(slide + 1, 0.3),
+              colors: const [
+                Color(0xFFEBE1DF),
+                Color(0xFFF7F0EE),
+                Color(0xFFEBE1DF),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.of(context).size;
-
     return Scaffold(
-      body: Container(
-        width: double.infinity,
-        height: double.infinity,
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFF9E1B40), Color(0xFF7B1030), Color(0xFF4A0A1C)],
+      backgroundColor: _bg,
+      appBar: AppBar(
+        backgroundColor: _maroon,
+        elevation: 0,
+        title: _skeletonBox(width: 140, height: 18, radius: 8),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: Center(
+              child: _skeletonBox(width: 72, height: 24, radius: 12),
+            ),
           ),
-        ),
-        child: Stack(
-          children: [
-            const Positioned.fill(
-              child: CustomPaint(
-                painter: ExpectoBackgroundPainter(),
+        ],
+      ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Plant mood / expression hero card skeleton
+              _skeletonBox(height: 190, radius: 20),
+              const SizedBox(height: 16),
+
+              // Section title
+              _skeletonBox(width: 160, height: 16, radius: 8),
+              const SizedBox(height: 12),
+
+              // 2x3 sensor cards grid skeleton
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: 6,
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 1.45,
+                ),
+                itemBuilder: (context, index) => _skeletonBox(height: 96, radius: 16),
               ),
-            ),
-            SafeArea(
-              child: Column(
-                children: [
-                  const Spacer(flex: 4),
-                  _buildLogoHeader(),
-                  const Spacer(flex: 4),
-                  _buildProgress(size.width * 0.4),
-                  const Spacer(flex: 3),
-                ],
-              ),
-            ),
-          ],
+              const SizedBox(height: 16),
+
+              // Actuator summary bar skeleton
+              _skeletonBox(height: 68, radius: 16),
+            ],
+          ),
         ),
       ),
-    );
-  }
-
-  Widget _buildLogoHeader() {
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Logo Lino
-            Flexible(
-              child: Image.asset(
-                'assets/images/logo_lino.png',
-                height: 85,
-                fit: BoxFit.contain,
-                errorBuilder: (c, e, s) => const Icon(Icons.hub, size: 50, color: Colors.white),
-              ),
-            ),
-            Container(
-              height: 75,
-              width: 1.5,
-              margin: const EdgeInsets.symmetric(horizontal: 14),
-              color: _gold.withValues(alpha: 0.6),
-            ),
-            // Logo Alive di dalam lingkaran putih bersih
-            Container(
-              width: 115,
-              height: 115,
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                border: Border.all(color: _gold, width: 2.0),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.25),
-                    blurRadius: 14,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Center(
-                child: Image.asset(
-                  'assets/images/logo_alive.png',
-                  height: 96,
-                  fit: BoxFit.contain,
-                  errorBuilder: (c, e, s) => const Icon(Icons.eco, size: 60, color: Color(0xFF7B1030)),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 18),
-        const Text(
-          'ALIVE',
-          style: TextStyle(
-            fontSize: 28,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 5,
-            color: Colors.white,
+      bottomNavigationBar: Container(
+        height: 68,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        color: Colors.white,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
+          children: List.generate(
+            5,
+            (_) => _skeletonBox(width: 36, height: 28, radius: 10),
           ),
         ),
-        const SizedBox(height: 4),
-        Container(
-          width: 50,
-          height: 2.5,
-          decoration: BoxDecoration(
-            color: _gold,
-            borderRadius: BorderRadius.circular(2),
-          ),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Aquaponics Life Intelligence & Vegetation Expression',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 12,
-            color: Colors.white,
-            fontWeight: FontWeight.w400,
-            letterSpacing: 0.5,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildProgress(double barWidth) {
-    return Column(
-      children: [
-        Container(
-          width: barWidth,
-          height: 18,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
-            color: Colors.black.withValues(alpha: 0.25),
-            border: Border.all(color: _gold.withValues(alpha: 0.6), width: 1.5),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(20),
-            child: AnimatedBuilder(
-              animation: _controller,
-              builder: (context, child) => Align(
-                alignment: Alignment.centerLeft,
-                child: FractionallySizedBox(
-                  widthFactor: _controller.value,
-                  heightFactor: 1,
-                  child: Container(
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [_gold, Color(0xFFFFE082)],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Wait Please..',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: Colors.white70,
-            letterSpacing: 1.2,
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

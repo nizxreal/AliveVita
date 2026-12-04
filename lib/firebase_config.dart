@@ -57,11 +57,11 @@ class FirebaseConfig {
     appId: '1:1062050108956:android:6e0cfa3beb87951fd971d9',                          // e.g. 1:123456789:android:abc123
     messagingSenderId: '1062050108956', // e.g. 123456789
     projectId: 'linoplantsys',        // e.g. sips-plantsystem
-    databaseURL: 'https://linoplantsys-default-rtdb.asia-southeast1.firebasedatabase.app/',              // e.g. https://sips-plantsystem-default-rtdb.firebaseio.com
+    databaseURL: 'https://linoplantsys-default-rtdb.asia-southeast1.firebasedatabase.app',              // e.g. https://sips-plantsystem-default-rtdb.firebaseio.com
   );
 
   static const String databaseURL =
-      'https://linoplantsys-default-rtdb.asia-southeast1.firebasedatabase.app/';
+      'https://linoplantsys-default-rtdb.asia-southeast1.firebasedatabase.app';
 
   /// Root path in Realtime Database where ALIVE data lives.
   static const String rootPath = 'sips';

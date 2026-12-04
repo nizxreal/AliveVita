@@ -11,6 +11,7 @@ import asyncio
 import io
 import wave
 import datetime
+from collections import deque
 import numpy as np
 import sounddevice as sd
 import speech_recognition as sr
@@ -21,10 +22,10 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-SAMPLE_RATE = 44100
+SAMPLE_RATE = 16000
 CHANNELS = 1
-MAX_RECORD_SEC = 6.0
-SILENCE_TIMEOUT_SEC = 1.2
+MAX_RECORD_SEC = 5.0
+SILENCE_TIMEOUT_SEC = 0.55
 ENERGY_THRESHOLD = 350
 VOICE_ID = os.getenv("TTS_VOICE", "id-ID-GadisNeural")
 TTS_RATE = os.getenv("TTS_RATE", "+5%")
@@ -33,6 +34,9 @@ TALKING_FLAG = "/tmp/smile_talking"
 
 _recognizer = sr.Recognizer()
 _cached_playback_dev = None
+_cached_input_dev = None
+_cached_sample_rate = None
+_cached_sensor_context = ""
 
 
 def find_playback_device():
@@ -72,18 +76,24 @@ async def speak(text):
     temp_wav = "/tmp/temp_response.wav"
 
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "edge-tts", "--text", text, "--voice", VOICE_ID,
-            "--rate", TTS_RATE, "--pitch", TTS_PITCH,
-            "--write-media", temp_mp3,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        await proc.wait()
+        try:
+            import edge_tts  # type: ignore[import-not-found]
+            await edge_tts.Communicate(
+                text, VOICE_ID, rate=TTS_RATE, pitch=TTS_PITCH
+            ).save(temp_mp3)
+        except ImportError:
+            proc = await asyncio.create_subprocess_exec(
+                "edge-tts", "--text", text, "--voice", VOICE_ID,
+                "--rate", TTS_RATE, "--pitch", TTS_PITCH,
+                "--write-media", temp_mp3,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await proc.wait()
 
         if os.path.exists(temp_mp3):
             conv = await asyncio.create_subprocess_exec(
-                "ffmpeg", "-y", "-i", temp_mp3, "-ac", "1", "-ar", "44100", temp_wav,
+                "ffmpeg", "-y", "-i", temp_mp3, "-ac", "1", "-ar", "22050", temp_wav,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
@@ -108,47 +118,77 @@ async def speak(text):
 
 
 def find_input_device():
-    """Cari index device mic USB di sounddevice."""
+    """Cari index device mic USB di sounddevice (di-cache agar cepat)."""
+    global _cached_input_dev
+    if _cached_input_dev is not None:
+        return _cached_input_dev
     try:
         devices = sd.query_devices()
         for idx, dev in enumerate(devices):
             if dev.get("max_input_channels", 0) > 0 and "USB" in dev.get("name", ""):
-                return idx
+                _cached_input_dev = idx
+                return _cached_input_dev
         def_in = sd.default.device[0]
-        return def_in if def_in != -1 else None
+        _cached_input_dev = def_in if def_in != -1 else None
+        return _cached_input_dev
     except Exception:
         return None
 
 
+def _get_input_sample_rate(mic_idx):
+    """Pilih 16kHz jika didukung mic (upload STT 2.75x lebih cepat), fallback 44100."""
+    global _cached_sample_rate
+    if _cached_sample_rate is not None:
+        return _cached_sample_rate
+    for sr_rate in (16000, 44100):
+        try:
+            sd.check_input_settings(device=mic_idx, samplerate=sr_rate, channels=CHANNELS, dtype="int16")
+            _cached_sample_rate = sr_rate
+            return sr_rate
+        except Exception:
+            continue
+    _cached_sample_rate = 44100
+    return _cached_sample_rate
+
+
 def listen_sounddevice():
-    """Rekam dari mic dengan deteksi suara/hening sederhana, kirim ke Google STT."""
+    """Rekam dari mic dengan deteksi suara/hening cepat, kirim ke Google STT."""
     print("[Mendengarkan...]")
     try:
         mic_idx = find_input_device()
-        chunk_samples = int(SAMPLE_RATE * 0.1)
+        rate = _get_input_sample_rate(mic_idx)
+        chunk_samples = int(rate * 0.1)
+        pre_roll = deque(maxlen=3)
         frames = []
         speech_started = False
         last_voice_time = time.monotonic()
         start_time = last_voice_time
 
-        with sd.InputStream(samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="int16", device=mic_idx, blocksize=chunk_samples) as stream:
+        with sd.InputStream(samplerate=rate, channels=CHANNELS, dtype="int16", device=mic_idx, blocksize=chunk_samples) as stream:
             while True:
                 if os.path.exists("/tmp/assistant_mic_muted"):
                     return None
                 data, _ = stream.read(chunk_samples)
-                frames.append(data.copy())
+                chunk = data.copy()
                 now = time.monotonic()
-                peak = int(np.max(np.abs(data)))
+                peak = int(np.max(np.abs(chunk)))
 
                 if peak >= ENERGY_THRESHOLD:
-                    speech_started = True
+                    if not speech_started:
+                        speech_started = True
+                        frames.extend(pre_roll)
                     last_voice_time = now
 
-                if speech_started and (now - last_voice_time) >= SILENCE_TIMEOUT_SEC:
-                    break
-                if not speech_started and (now - start_time) >= 4.0:
-                    print("(Suara terlalu pelan)")
-                    return None
+                if speech_started:
+                    frames.append(chunk)
+                    if (now - last_voice_time) >= SILENCE_TIMEOUT_SEC:
+                        break
+                else:
+                    pre_roll.append(chunk)
+                    if (now - start_time) >= 3.0:
+                        print("(Suara terlalu pelan)")
+                        return None
+
                 if (now - start_time) >= MAX_RECORD_SEC:
                     break
 
@@ -161,7 +201,7 @@ def listen_sounddevice():
         with wave.open(wav_io, "wb") as wf:
             wf.setnchannels(CHANNELS)
             wf.setsampwidth(2)
-            wf.setframerate(SAMPLE_RATE)
+            wf.setframerate(rate)
             wf.writeframes(recording.tobytes())
         wav_io.seek(0)
 
@@ -184,24 +224,33 @@ def listen_sounddevice():
 
 async def _run_pump_timed(db: FirebaseRTDB, target: str, duration: int):
     is_mist = "mist" in target.lower()
+    setter = db.set_mist_pump if is_mist else db.set_water_pump
     try:
-        if is_mist:
-            await asyncio.to_thread(db.set_mist_pump, True)
-            await asyncio.sleep(duration)
-            await asyncio.to_thread(db.set_mist_pump, False)
-        else:
-            await asyncio.to_thread(db.set_water_pump, True)
-            await asyncio.sleep(duration)
-            await asyncio.to_thread(db.set_water_pump, False)
+        await asyncio.to_thread(setter, True)
+        await asyncio.sleep(duration)
     except Exception as e:
-        print(f"(Error jadwal pompa: {e})")
+        print(f"(Error jadwal pompa ON: {e})")
+    finally:
+        # Retry matikan pompa agar tidak tertinggal ON saat koneksi sempat putus
+        for attempt in range(3):
+            try:
+                await asyncio.to_thread(setter, False)
+                break
+            except Exception as e:
+                print(f"(Retry matikan pompa {attempt + 1}/3: {e})")
+                await asyncio.sleep(2)
 
 
 async def schedule_loop(db: FirebaseRTDB):
     """Jalankan jadwal penyiraman dari Firebase (/sips/schedules) saat mode AUTO."""
+    global _cached_sensor_context
     last_triggered = {}
     while True:
         try:
+            sensors = await asyncio.to_thread(db.get_sensors)
+            if sensors:
+                _cached_sensor_context = describe_sensors(sensors)
+
             now = datetime.datetime.now()
             hhmm = now.strftime("%H:%M")
             today = now.strftime("%Y-%m-%d")
@@ -212,6 +261,9 @@ async def schedule_loop(db: FirebaseRTDB):
                 if isinstance(schedules, dict):
                     for sid, item in schedules.items():
                         if not isinstance(item, dict) or not item.get("isEnabled", True):
+                            continue
+                        freq = str(item.get("frequency", "Setiap Hari"))
+                        if freq == "2 Hari Sekali" and (now.date().toordinal() % 2 != 0):
                             continue
                         if item.get("time") == hhmm and last_triggered.get(sid) != f"{today} {hhmm}":
                             last_triggered[sid] = f"{today} {hhmm}"
@@ -225,6 +277,7 @@ async def schedule_loop(db: FirebaseRTDB):
 
 
 async def main():
+    global _cached_sensor_context
     _set_talking(False)
     db = FirebaseRTDB()
     gemini = GeminiRotator()
@@ -282,8 +335,11 @@ async def main():
                 if answer:
                     await speak(answer)
                 else:
-                    sensors = await asyncio.to_thread(db.get_sensors)
-                    sensor_context = describe_sensors(sensors)
+                    sensor_context = _cached_sensor_context
+                    if not sensor_context:
+                        sensors = await asyncio.to_thread(db.get_sensors)
+                        sensor_context = describe_sensors(sensors)
+                        _cached_sensor_context = sensor_context
                     response = await asyncio.to_thread(gemini.ask, user_input, sensor_context)
                     if response:
                         await speak(response)

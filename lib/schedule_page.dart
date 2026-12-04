@@ -65,6 +65,7 @@ class SchedulePage extends StatefulWidget {
   final bool waterPumpActive;
   final bool mistPumpActive;
   final bool fillValveActive;
+  final String drainCmd;
   final String drainState;
 
   const SchedulePage({
@@ -73,6 +74,7 @@ class SchedulePage extends StatefulWidget {
     required this.waterPumpActive,
     required this.mistPumpActive,
     this.fillValveActive = false,
+    this.drainCmd = 'stop',
     this.drainState = 'unknown',
   });
 
@@ -676,11 +678,19 @@ class _SchedulePageState extends State<SchedulePage> {
 
   // TODO(firebase-path): Kontrol manual Drainase ESP2 (/sips/actuators/drain_cmd & drain_state)
   Widget _buildDrainControlCard() {
+    final cmdLower = widget.drainCmd.toLowerCase();
+    final stateLower = widget.drainState.toLowerCase();
     final state = widget.drainState.toUpperCase();
+    final bool isActive = cmdLower == 'open'
+        ? true
+        : cmdLower == 'close'
+            ? false
+            : (stateLower == 'open' || stateLower == 'opening');
+    const activeColor = Color(0xFF2E7D32);
     final Color stateColor;
-    switch (widget.drainState.toLowerCase()) {
+    switch (stateLower) {
       case 'open':
-        stateColor = const Color(0xFF2E7D32);
+        stateColor = activeColor;
         break;
       case 'closed':
         stateColor = const Color(0xFF1E88E5);
@@ -701,10 +711,15 @@ class _SchedulePageState extends State<SchedulePage> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade300),
+        border: Border.all(
+          color: isActive ? activeColor : Colors.grey.shade300,
+          width: isActive ? 2 : 1,
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
+            color: isActive
+                ? activeColor.withValues(alpha: 0.18)
+                : Colors.black.withValues(alpha: 0.03),
             blurRadius: 8,
             offset: const Offset(0, 3),
           ),
@@ -716,14 +731,18 @@ class _SchedulePageState extends State<SchedulePage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Row(
+              Row(
                 children: [
                   CircleAvatar(
-                    backgroundColor: Color(0xFF7B1030),
-                    child: Icon(Icons.sync_alt, color: Colors.white),
+                    backgroundColor:
+                        isActive ? activeColor : Colors.grey.shade200,
+                    child: Icon(
+                      Icons.sync_alt,
+                      color: isActive ? Colors.white : Colors.grey,
+                    ),
                   ),
-                  SizedBox(width: 10),
-                  Column(
+                  const SizedBox(width: 10),
+                  const Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
@@ -742,64 +761,45 @@ class _SchedulePageState extends State<SchedulePage> {
                   ),
                 ],
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: stateColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  state,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    color: stateColor,
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: stateColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      state,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: stateColor,
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 6),
+                  Switch(
+                    value: isActive,
+                    activeThumbColor: activeColor,
+                    onChanged: (val) => widget.firebaseService
+                        .setDrainCmd(val ? 'open' : 'close'),
+                  ),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  icon: const Icon(Icons.arrow_upward, size: 16),
-                  label: const Text('BUKA'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF2E7D32),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                  ),
-                  onPressed: () => widget.firebaseService.setDrainCmd('open'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.stop, size: 16),
-                  label: const Text('STOP'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF7B1030),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                  ),
-                  onPressed: () => widget.firebaseService.setDrainCmd('stop'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ElevatedButton.icon(
-                  icon: const Icon(Icons.arrow_downward, size: 16),
-                  label: const Text('TUTUP'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF1E88E5),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                  ),
-                  onPressed: () => widget.firebaseService.setDrainCmd('close'),
-                ),
-              ),
-            ],
+          const SizedBox(height: 6),
+          Text(
+            isActive ? 'AKTIF (BUKA / ON)' : 'MATI (TUTUP / OFF)',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: isActive ? activeColor : Colors.grey,
+            ),
           ),
         ],
       ),
