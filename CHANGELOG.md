@@ -11,6 +11,16 @@ All notable changes to the ALIVE Plant System project will be documented in this
 - Hapus file legacy `rpi_backend/assistant_ai_final.py` yang tidak dipakai `run_all.sh` dan referensi kode sudah tidak ada.
 - Verifikasi: `python3 setup.py --role rpi --verify`, `py_compile`, dan `bash -n run_all.sh` lulus.
 
+## [2026-12-04] - [esp32] ESP2: Semua relay Active LOW, debounce limit switch, pemulihan state drain, monitor actuator, dan perbaikan pump manual
+
+- `esp_linoplantsystem/firmware_esp32_sips/firmware_esp32_sips.ino` (ESP2): samakan polaritas relay Fill Valve ke **Active LOW** (`FILL_RELAY_ON`/`FILL_RELAY_OFF`) sehingga semua relay (pompa, solenoid isi, drain) konsisten Active LOW; inisialisasi pin memakai konstanta yang sama agar tidak ada state salah saat boot.
+- `applyManualControls()` membaca `water_pump` dan `mist_pump` sebelum menerapkan, sehingga satu pembaruan JSON tidak menimpa state pompa yang lain. Tambah log `Firebase Raw` (JSON actuator terakhir) di monitor, dan hapus guard `drainCommandInitialized` agar command drain dari payload dipakai apa adanya (termasuk setelah boot).
+- Tambah debounce baca limit switch (`isLimitActive`): 5 sampel, ambil bila >=4 LOW, agar noise pembacaan tidak memicu perpindahan arah drain.
+- Perbaiki pemulihan drain dari `DRAIN_ERROR`: `requestDrainDirection()` dan state machine tetap bisa dipanggil ulang setelah error (dua limit aktif tetap hardware error), termasuk saat limit target sudah aktif untuk memastikan posisi benar.
+- Tambah `printActuatorMonitor()` (dipanggil tiap siklus Firebase 3 detik) yang menampilkan mode, status pompa, fill valve, status/drain relay + command terakhir, dan kedua limit switch.
+- Verifikasi: `pio run -e esp32dev` lulus untuk ESP1 (`firmware_esp32_alive/`) dan ESP2 (`firmware_esp32_sips/`); 5 contract tests lulus. Kontrak Firebase RTDB (`/master`, `/sips/sensors`, `/sips/actuators`, `/sips/schedules`) tidak berubah. Uji hardware relay/limit switch masih perlu dilakukan di board.
+
+
 ## [2026-12-04] - [rpi] Upgrade thread-safety, intent suara (master/stop_all/LDR), dan display Pygame
 - `rpi_backend/firebase_client.py`: pakai `threading.local()` untuk `requests.Session` agar aman multi-thread, serta tambah `stop_all_actuators()`.
 - `rpi_backend/intent.py` & `rpi_backend/assistant_ai.py`: tambah intent suara `master` (`AUTO`/`MANUAL`/`cek mode`), `stop_all`, keyword sensor `cahaya`/`ldr`/`ph air`/`ec`/`npk`, update jawaban daftar sensor, serta cek mode `master` tiap 5 detik di `_run_pump_timed()`.

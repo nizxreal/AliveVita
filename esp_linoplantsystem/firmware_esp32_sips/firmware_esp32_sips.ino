@@ -1,7 +1,8 @@
 /*
   ALIVE ESP2 — Actuator Node
   Reads /master, /sips/sensors and /sips/actuators; it has no sensor inputs.
-  All relay outputs are active LOW. Wi-Fi connection is asynchronous.
+  All relays (Pump, Solenoid Fill Valve, & Drain) are Active LOW.
+  Wi-Fi connection is asynchronous.
 */
 
 #include <WiFi.h>
@@ -16,8 +17,13 @@
 #define DRAIN_CLOSE_PIN 21
 #define LIMIT_CLOSED_PIN 13
 #define LIMIT_OPEN_PIN 12
+
+// Semua relay (Pompa, Solenoid Isi, & Drainase): Active LOW
 #define RELAY_ON LOW
 #define RELAY_OFF HIGH
+
+#define FILL_RELAY_ON LOW
+#define FILL_RELAY_OFF HIGH
 
 const char* MASTER_PATH = "/master.json";
 const char* SENSORS_PATH = "/sips/sensors.json";
@@ -82,8 +88,8 @@ bool waitingForDeadTime = false;
 unsigned long deadTimeStartedAt = 0;
 unsigned long motorStartedAt = 0;
 String lastSeenDrainCommand = "";
-bool drainCommandInitialized = false;
 String lastPublishedDrainState = "";
+String lastRawActuatorJson = "";
 
 String quoteKey(const char* key) {
   return String("\"") + key + "\":";
@@ -205,11 +211,17 @@ void setPumpOutputs(bool waterOn, bool mistOn) {
 
 void setFillValve(bool on) {
   fillValveState = on;
-  digitalWrite(FILL_VALVE_PIN, fillValveState ? RELAY_ON : RELAY_OFF);
+  digitalWrite(FILL_VALVE_PIN, fillValveState ? FILL_RELAY_ON : FILL_RELAY_OFF);
 }
 
+// Pembacaan limit switch dengan filter anti-noise (5x sampel)
 bool isLimitActive(uint8_t pin) {
-  return digitalRead(pin) == LOW;
+  uint8_t lowCount = 0;
+  for (uint8_t i = 0; i < 5; ++i) {
+    if (digitalRead(pin) == LOW) ++lowCount;
+    delayMicroseconds(200);
+  }
+  return lowCount >= 4;
 }
 
 String drainStateName(DrainState state) {
@@ -254,17 +266,27 @@ void stopDrainAtCurrentPosition() {
 }
 
 void requestDrainDirection(DrainDirection direction) {
-  const bool targetLimitActive = direction == DIRECTION_OPEN
-      ? isLimitActive(LIMIT_OPEN_PIN)
-      : isLimitActive(LIMIT_CLOSED_PIN);
+  const bool closedLimit = isLimitActive(LIMIT_CLOSED_PIN);
+  const bool openLimit = isLimitActive(LIMIT_OPEN_PIN);
+  if (closedLimit && openLimit) {
+    allDrainRelaysOff();
+    setDrainState(DRAIN_ERROR);
+    Serial.println("ESP2: Gagal gerak drain - kedua limit switch aktif bersamaan!");
+    return;
+  }
+
+  const bool targetLimitActive = direction == DIRECTION_OPEN ? openLimit : closedLimit;
   if (targetLimitActive) {
     stopDrainAtCurrentPosition();
     return;
   }
-  if (activeDirection == direction && !waitingForDeadTime) return;
-  if (pendingDirection == direction && waitingForDeadTime) return;
 
-  // Break-before-make: both relays are off for at least 150 ms on every start/reversal.
+  if (drainState != DRAIN_ERROR) {
+    if (activeDirection == direction && !waitingForDeadTime) return;
+    if (pendingDirection == direction && waitingForDeadTime) return;
+  }
+
+  // Break-before-make: matikan kedua relay selama 150 ms sebelum memulai / membalik arah
   allDrainRelaysOff();
   activeDirection = DIRECTION_NONE;
   pendingDirection = direction;
@@ -286,12 +308,16 @@ void executeDrainCommand(const String& command) {
 void serviceDrainStateMachine(unsigned long now) {
   const bool closedLimit = isLimitActive(LIMIT_CLOSED_PIN);
   const bool openLimit = isLimitActive(LIMIT_OPEN_PIN);
+
   if (closedLimit && openLimit) {
-    allDrainRelaysOff();
-    activeDirection = DIRECTION_NONE;
-    pendingDirection = DIRECTION_NONE;
-    waitingForDeadTime = false;
-    setDrainState(DRAIN_ERROR);
+    if (drainState != DRAIN_ERROR) {
+      allDrainRelaysOff();
+      activeDirection = DIRECTION_NONE;
+      pendingDirection = DIRECTION_NONE;
+      waitingForDeadTime = false;
+      setDrainState(DRAIN_ERROR);
+      Serial.println("ESP2: ERROR - Limit CLOSED dan OPEN aktif bersamaan!");
+    }
     return;
   }
 
@@ -310,7 +336,7 @@ void serviceDrainStateMachine(unsigned long now) {
     pendingDirection = DIRECTION_NONE;
     waitingForDeadTime = false;
     setDrainState(DRAIN_ERROR);
-    Serial.println("ESP2: drain travel timed out; relays disabled");
+    Serial.println("ESP2: drain travel timed out (>10s); relays disabled");
     return;
   }
 
@@ -378,23 +404,30 @@ void applyAutomaticPumpControl(unsigned long now) {
 }
 
 void applyManualControls(const String& actuatorJson) {
+  bool nextWater = waterPumpState;
+  bool nextMist = mistPumpState;
+  bool pumpChanged = false;
+
   bool value = false;
   if (extractBool(actuatorJson, "water_pump", value)) {
-    setPumpOutputs(value, mistPumpState);
+    nextWater = value;
+    pumpChanged = true;
   }
   if (extractBool(actuatorJson, "mist_pump", value)) {
-    setPumpOutputs(waterPumpState, value);
+    nextMist = value;
+    pumpChanged = true;
   }
+  if (pumpChanged) {
+    setPumpOutputs(nextWater, nextMist);
+  }
+
   if (extractBool(actuatorJson, "fill_valve", value)) {
     setFillValve(value);
   }
 
   String command;
   if (extractString(actuatorJson, "drain_cmd", command)) {
-    if (!drainCommandInitialized) {
-      lastSeenDrainCommand = command;  // Ignore persisted command on boot; wait for a fresh command edge.
-      drainCommandInitialized = true;
-    } else if (command != lastSeenDrainCommand) {
+    if (command != lastSeenDrainCommand) {
       lastSeenDrainCommand = command;
       executeDrainCommand(command);
     }
@@ -427,6 +460,41 @@ void publishActuatorStates(unsigned long now) {
   }
 }
 
+void printActuatorMonitor() {
+  const bool limitClosed = isLimitActive(LIMIT_CLOSED_PIN);
+  const bool limitOpen = isLimitActive(LIMIT_OPEN_PIN);
+  const char* drainRelayStr = "IDLE (OFF)";
+  if (activeDirection == DIRECTION_OPEN) drainRelayStr = "OPENING (PIN 5 LOW)";
+  else if (activeDirection == DIRECTION_CLOSE) drainRelayStr = "CLOSING (PIN 21 LOW)";
+  else if (waitingForDeadTime) drainRelayStr = "DEAD-TIME (150ms)";
+
+  Serial.println("---------- ALIVE ESP2 ACTUATOR MONITOR ----------");
+  Serial.printf("  Mode         : %s | Wi-Fi: %s\n",
+                masterAutoMode ? "AUTO" : "MANUAL",
+                WiFi.status() == WL_CONNECTED ? "CONNECTED" : "OFFLINE");
+  Serial.printf("  Firebase Raw : %s\n", lastRawActuatorJson.c_str());
+  Serial.printf("  Water Pump   : %s (Pin %d = %s)\n",
+                waterPumpState ? "ON" : "OFF",
+                WATER_PUMP_PIN,
+                waterPumpState ? "LOW" : "HIGH");
+  Serial.printf("  Mist Pump    : %s (Pin %d = %s)\n",
+                mistPumpState ? "ON" : "OFF",
+                MIST_PUMP_PIN,
+                mistPumpState ? "LOW" : "HIGH");
+  Serial.printf("  Fill Valve   : %s (Pin %d = %s) [Active LOW]\n",
+                fillValveState ? "ON" : "OFF",
+                FILL_VALVE_PIN,
+                fillValveState ? "LOW" : "HIGH");
+  Serial.printf("  Drain Status : %s | Relay: %s | Cmd: '%s'\n",
+                drainStateName(drainState).c_str(),
+                drainRelayStr,
+                lastSeenDrainCommand.c_str());
+  Serial.printf("  Limit Switch : CLOSED (Pin %d) = %s | OPEN (Pin %d) = %s\n",
+                LIMIT_CLOSED_PIN, limitClosed ? "ACTIVE (LOW)" : "INACTIVE (HIGH)",
+                LIMIT_OPEN_PIN, limitOpen ? "ACTIVE (LOW)" : "INACTIVE (HIGH)");
+  Serial.println("-------------------------------------------------");
+}
+
 void pollFirebase(unsigned long now) {
   if (WiFi.status() != WL_CONNECTED) return;
 
@@ -450,15 +518,14 @@ void pollFirebase(unsigned long now) {
       setFillValve(false);
       stopDrainAtCurrentPosition();
     }
-    // Observe but do not execute commands submitted while AUTO is selected.
     String actuatorJson;
     const bool gotActuators = firebaseRequest("GET", ACTUATORS_PATH, "", &actuatorJson);
     serviceDrainStateMachine(millis());
     if (gotActuators) {
+      lastRawActuatorJson = actuatorJson;
       String command;
       if (extractString(actuatorJson, "drain_cmd", command)) {
         lastSeenDrainCommand = command;
-        drainCommandInitialized = true;
       }
     }
     applyAutomaticPumpControl(now);
@@ -467,8 +534,13 @@ void pollFirebase(unsigned long now) {
     String actuatorJson;
     const bool gotActuators = firebaseRequest("GET", ACTUATORS_PATH, "", &actuatorJson);
     serviceDrainStateMachine(millis());
-    if (gotActuators && actuatorJson != "null") applyManualControls(actuatorJson);
+    if (gotActuators && actuatorJson != "null") {
+      lastRawActuatorJson = actuatorJson;
+      applyManualControls(actuatorJson);
+    }
   }
+
+  printActuatorMonitor();
 }
 
 void beginWiFi() {
@@ -508,7 +580,7 @@ void maintainWiFi(unsigned long now) {
 void initializeRelaysAndLimits() {
   digitalWrite(WATER_PUMP_PIN, RELAY_OFF);
   digitalWrite(MIST_PUMP_PIN, RELAY_OFF);
-  digitalWrite(FILL_VALVE_PIN, RELAY_OFF);
+  digitalWrite(FILL_VALVE_PIN, FILL_RELAY_OFF);
   digitalWrite(DRAIN_OPEN_PIN, RELAY_OFF);
   digitalWrite(DRAIN_CLOSE_PIN, RELAY_OFF);
   pinMode(WATER_PUMP_PIN, OUTPUT);
