@@ -20,6 +20,11 @@ migrate_working_dir/
 
 # Local editor and Firebase configuration.
 .vscode/
+
+# PlatformIO build artifacts and generated IntelliSense database.
+**/.pio/
+**/compile_commands.json
+
 android/app/google-services.json
 android/google-services.json
 firebase_variables.txt

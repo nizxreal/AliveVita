@@ -2,6 +2,13 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-04] - [esp32] Tambah project PlatformIO per sketch, ignore artefak build, dan simulator aktuator ESP2
+- `firmware_esp32_alive/platformio.ini` + `firmware_esp32_alive/.gitignore`: jadikan ESP1 sensor node project PlatformIO mandiri (`src_dir = .`, `esp32dev`, `adafruit/DHT sensor library`, `4-20ma/ModbusMaster`) sehingga build bisa direproduksi langsung dari repo tanpa project scratch di luar repo.
+- `esp_linoplantsystem/firmware_esp32_sips/platformio.ini` + `.gitignore`: sama untuk ESP2 actuator node (framework Arduino, tanpa lib eksternal).
+- `.gitignore` root: ignore `**/.pio/` dan `**/compile_commands.json` agar artefak build/IntelliSense PlatformIO tidak masuk repo.
+- `esp_linoplantsystem/tools/actuator_dummy_sim.py`: tambahkan simulator RTDB ESP2 (poller `/master`, `/sips/sensors`, `/sips/actuators`, hysteresis AUTO 60/80% kelembapan tanah dan 70/80% RH, edge-trigger `drain_cmd`, PATCH `water_pump`/`mist_pump`/`drain_state`) untuk uji APK/Firebase sebelum board di-flash.
+- Verifikasi: `python3 setup.py --role esp32 --verify` OK, 5 contract tests lulus, dan `pio run` [SUCCESS] untuk ESP1 (Flash 85.8%, RAM 15.1%) serta ESP2 (Flash 85.6%, RAM 15.0%). Kontrak Firebase RTDB (`/master`, `/sips/sensors`, `/sips/actuators`, `/sips/schedules`) tidak berubah. Uji hardware relay/limit switch tetap perlu di board.
+
 ## [2026-12-04] - [rpi] Optimasi render teks Pygame dan fallback status sensor kosong
 - `rpi_backend/display_ekspresi_pygame.py`: cegah alarm palsu `Kritis` saat `/sips/sensors` masih kosong (tampil `Menunggu Data Sensor ESP32...`), serta cache surface font untuk pill `ONLINE`/`OFFLINE`, teks status, dan panel 6 sensor agar CPU RPi tidak render font ulang tiap frame.
 - Verifikasi: `python3 setup.py --role rpi --verify`, `py_compile`, dan `bash -n run_all.sh` lulus.
