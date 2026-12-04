@@ -153,9 +153,13 @@ def _get_input_sample_rate(mic_idx):
 
 def listen_sounddevice():
     """Rekam dari mic dengan deteksi suara/hening cepat, kirim ke Google STT."""
-    print("[Mendengarkan...]")
     try:
         mic_idx = find_input_device()
+        if mic_idx is None:
+            print("(Mic input belum terdeteksi, tunggu 5 detik...)")
+            time.sleep(5)
+            return None
+        print("[Mendengarkan...]")
         rate = _get_input_sample_rate(mic_idx)
         chunk_samples = int(rate * 0.1)
         pre_roll = deque(maxlen=3)
