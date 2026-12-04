@@ -2,6 +2,11 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-04] - [rpi] Status koneksi Firebase display, log error throttled, dan hapus file legacy
+- `rpi_backend/display_ekspresi_pygame.py`: tambah status koneksi Firebase (pill `ONLINE`/`OFFLINE` di kanan atas, peringatan jika koneksi terputus >10 detik atau gagal sejak awal), log error dicetak per 30 detik saja, dan helper `_bg_call` agar penulisan aktuator tidak melempar exception diam-diam.
+- Hapus file legacy `rpi_backend/assistant_ai_final.py` yang tidak dipakai `run_all.sh` dan referensi kode sudah tidak ada.
+- Verifikasi: `python3 setup.py --role rpi --verify`, `py_compile`, dan `bash -n run_all.sh` lulus.
+
 ## [2026-12-04] - [rpi] Upgrade thread-safety, intent suara (master/stop_all/LDR), dan display Pygame
 - `rpi_backend/firebase_client.py`: pakai `threading.local()` untuk `requests.Session` agar aman multi-thread, serta tambah `stop_all_actuators()`.
 - `rpi_backend/intent.py` & `rpi_backend/assistant_ai.py`: tambah intent suara `master` (`AUTO`/`MANUAL`/`cek mode`), `stop_all`, keyword sensor `cahaya`/`ldr`/`ph air`/`ec`/`npk`, update jawaban daftar sensor, serta cek mode `master` tiap 5 detik di `_run_pump_timed()`.

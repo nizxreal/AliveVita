@@ -205,6 +205,9 @@ class FirebaseSync:
         self.drain_cmd = 'stop'
         self.drain_state = 'unknown'
         self.master = True
+        self.online = False
+        self.last_sync_ok = 0.0
+        self._last_err_log = 0.0
         self.running = True
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
@@ -243,6 +246,7 @@ class FirebaseSync:
                 else:
                     mood = 'happy' if score >= 75 else 'thirsty' if score >= 40 else 'critical'
 
+                now_mono = time.monotonic()
                 with self.lock:
                     self.sensors = sensors_new
                     self.mood = mood
@@ -254,31 +258,52 @@ class FirebaseSync:
                     self.drain_cmd = str(act.get('drain_cmd', 'stop')).lower()
                     self.drain_state = drain_state
                     self.master = master_val
-            except Exception:
-                pass
+                    self.online = True
+                    self.last_sync_ok = now_mono
+            except Exception as e:
+                now_mono = time.monotonic()
+                if now_mono - self._last_err_log >= 30.0:
+                    print(f"[DisplaySync] Firebase error: {e}")
+                    self._last_err_log = now_mono
+                with self.lock:
+                    self.online = False
+                    if self.last_sync_ok == 0.0:
+                        self.st_txt = 'Gagal Terhubung ke Firebase...'
+                        self.st_col = (210, 120, 20)
+                    elif (now_mono - self.last_sync_ok) > 10.0:
+                        self.st_txt = 'Koneksi Firebase Terputus (Data Terakhir)'
+                        self.st_col = (210, 120, 20)
             time.sleep(2.5)
 
+    def _bg_call(self, fn, *args):
+        def _worker():
+            try:
+                fn(*args)
+            except Exception as e:
+                print(f"[DisplaySync] Gagal kirim perintah: {e}")
+        threading.Thread(target=_worker, daemon=True).start()
+
     def set_water_pump(self, state):
-        threading.Thread(target=lambda: self.db.set_water_pump(state), daemon=True).start()
+        self._bg_call(self.db.set_water_pump, state)
 
     def set_mist_pump(self, state):
-        threading.Thread(target=lambda: self.db.set_mist_pump(state), daemon=True).start()
+        self._bg_call(self.db.set_mist_pump, state)
 
     def set_fill_valve(self, state):
-        threading.Thread(target=lambda: self.db.set_fill_valve(state), daemon=True).start()
+        self._bg_call(self.db.set_fill_valve, state)
 
     def set_drain_cmd(self, cmd):
-        threading.Thread(target=lambda: self.db.set_drain_cmd(cmd), daemon=True).start()
+        self._bg_call(self.db.set_drain_cmd, cmd)
 
     def set_master(self, state):
-        threading.Thread(target=lambda: self.db.set_master(state), daemon=True).start()
+        self._bg_call(self.db.set_master, state)
 
     def snapshot(self):
         with self.lock:
             return (
                 self.sensors, self.st_txt, self.st_col, self.mood,
                 self.water_pump, self.mist_pump, self.fill_valve,
-                self.drain_cmd, self.drain_state, self.master,
+                self.drain_cmd, self.drain_state, self.master, self.online,
             )
 
 def get_recent_logs(max_lines=14):
@@ -460,7 +485,7 @@ def main():
                 elif 220 <= pos[1] < 420: face.react('poke')
 
         face.is_talking = os.path.exists('/tmp/smile_talking')
-        s, auto_st_txt, auto_st_col, auto_mood, wp, mp, fv, d_cmd, d_state, current_master = fb.snapshot()
+        s, auto_st_txt, auto_st_col, auto_mood, wp, mp, fv, d_cmd, d_state, current_master, is_online = fb.snapshot()
         
         # Logika Masking vs Sensor
         if masking_enabled:
@@ -484,6 +509,15 @@ def main():
         pygame.draw.rect(screen, (240, 242, 245), btn_hamburger, border_radius=8)
         for ly in [btn_hamburger.y + 11, btn_hamburger.y + 21, btn_hamburger.y + 31]:
             pygame.draw.line(screen, (60, 65, 75), (btn_hamburger.x + 12, ly), (btn_hamburger.x + 40, ly), 3)
+
+        # Connection Status Pill (top-right)
+        conn_rect = pygame.Rect(WIDTH - 150, 16, 130, 36)
+        pygame.draw.rect(screen, (240, 242, 245), conn_rect, border_radius=18)
+        pygame.draw.rect(screen, (215, 220, 228), conn_rect, 1, border_radius=18)
+        dot_col = (30, 180, 80) if is_online else (220, 60, 50)
+        pygame.draw.circle(screen, dot_col, (conn_rect.x + 20, conn_rect.centery), 6)
+        conn_lbl = f_modal_sub.render('ONLINE' if is_online else 'OFFLINE', True, (50, 55, 65))
+        screen.blit(conn_lbl, (conn_rect.x + 34, conn_rect.y + 9))
 
         # Status & Sensors
         st_surf = f_st.render(st_txt, True, st_col)
