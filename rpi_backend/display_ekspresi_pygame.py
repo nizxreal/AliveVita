@@ -239,19 +239,26 @@ class FirebaseSync:
                     + (25 if sensors_new['sm'] >= 40 else 0)
                     + (25 if 5.5 <= sensors_new['ph'] <= 7.5 else 0)
                 )
-                if drain_state == 'error':
-                    mood = 'critical'
-                elif sensors_new['wph'] < 5.5 or sensors_new['wph'] > 8.0:
-                    mood = 'thirsty' if score >= 40 else 'critical'
+                if not s:
+                    mood = 'neutral'
+                    st_txt_new = 'Menunggu Data Sensor ESP32...'
+                    st_col_new = (140, 148, 160)
                 else:
-                    mood = 'happy' if score >= 75 else 'thirsty' if score >= 40 else 'critical'
+                    if drain_state == 'error':
+                        mood = 'critical'
+                    elif sensors_new['wph'] < 5.5 or sensors_new['wph'] > 8.0:
+                        mood = 'thirsty' if score >= 40 else 'critical'
+                    else:
+                        mood = 'happy' if score >= 75 else 'thirsty' if score >= 40 else 'critical'
+                    st_txt_new = MOOD_COLORS[mood]['status']
+                    st_col_new = MOOD_COLORS[mood]['status_color']
 
                 now_mono = time.monotonic()
                 with self.lock:
                     self.sensors = sensors_new
                     self.mood = mood
-                    self.st_txt = MOOD_COLORS[mood]['status']
-                    self.st_col = MOOD_COLORS[mood]['status_color']
+                    self.st_txt = st_txt_new
+                    self.st_col = st_col_new
                     self.water_pump = bool(act.get('water_pump', False))
                     self.mist_pump = bool(act.get('mist_pump', False))
                     self.fill_valve = bool(act.get('fill_valve', False))
@@ -376,6 +383,13 @@ def main():
     btn_close_masking = pygame.Rect(412, 395, 200, 48)
     dim_overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
     dim_overlay.fill((0, 0, 0, 125))
+    conn_rect = pygame.Rect(WIDTH - 150, 16, 130, 36)
+    conn_lbl_online = f_modal_sub.render('ONLINE', True, (50, 55, 65))
+    conn_lbl_offline = f_modal_sub.render('OFFLINE', True, (50, 55, 65))
+    cached_st_key = None
+    cached_st_surf = None
+    cached_sensor_key = None
+    cached_sensor_surfs = []
 
     fb = FirebaseSync()
     last_log_update = 0.0
@@ -511,30 +525,38 @@ def main():
             pygame.draw.line(screen, (60, 65, 75), (btn_hamburger.x + 12, ly), (btn_hamburger.x + 40, ly), 3)
 
         # Connection Status Pill (top-right)
-        conn_rect = pygame.Rect(WIDTH - 150, 16, 130, 36)
         pygame.draw.rect(screen, (240, 242, 245), conn_rect, border_radius=18)
         pygame.draw.rect(screen, (215, 220, 228), conn_rect, 1, border_radius=18)
         dot_col = (30, 180, 80) if is_online else (220, 60, 50)
         pygame.draw.circle(screen, dot_col, (conn_rect.x + 20, conn_rect.centery), 6)
-        conn_lbl = f_modal_sub.render('ONLINE' if is_online else 'OFFLINE', True, (50, 55, 65))
-        screen.blit(conn_lbl, (conn_rect.x + 34, conn_rect.y + 9))
+        screen.blit(conn_lbl_online if is_online else conn_lbl_offline, (conn_rect.x + 34, conn_rect.y + 9))
 
-        # Status & Sensors
-        st_surf = f_st.render(st_txt, True, st_col)
-        screen.blit(st_surf, st_surf.get_rect(center=(WIDTH // 2, 425)))
+        # Status & Sensors (cached text surfaces)
+        st_key = (st_txt, st_col)
+        if cached_st_surf is None or st_key != cached_st_key:
+            cached_st_key = st_key
+            cached_st_surf = f_st.render(st_txt, True, st_col)
+        screen.blit(cached_st_surf, cached_st_surf.get_rect(center=(WIDTH // 2, 425)))
         
         # Indicator bar
         pygame.draw.rect(screen, PANEL_COLOR, (50, 480, 924, 80), border_radius=12)
-        txts = [
-            f"Suhu: {s['t']:.1f}°C",
-            f"Hum: {s['h']:.0f}%",
-            f"Tanah: {s['sm']:.0f}%",
-            f"pH Tnh: {s['ph']:.1f}",
-            f"pH Air: {s.get('wph', 7.0):.1f}",
-            f"LDR: {s.get('ldr', 0):.0f}",
-        ]
-        for i, t in enumerate(txts):
-            screen.blit(f_sensor.render(t, True, (40, 40, 40)), (68 + i * 150, 505))
+        sensor_key = (
+            round(s['t'], 1), round(s['h'], 0), round(s['sm'], 0),
+            round(s['ph'], 1), round(s.get('wph', 7.0), 1), round(s.get('ldr', 0), 0),
+        )
+        if sensor_key != cached_sensor_key:
+            cached_sensor_key = sensor_key
+            txts = [
+                f"Suhu: {s['t']:.1f}°C",
+                f"Hum: {s['h']:.0f}%",
+                f"Tanah: {s['sm']:.0f}%",
+                f"pH Tnh: {s['ph']:.1f}",
+                f"pH Air: {s.get('wph', 7.0):.1f}",
+                f"LDR: {s.get('ldr', 0):.0f}",
+            ]
+            cached_sensor_surfs = [f_sensor.render(t, True, (40, 40, 40)) for t in txts]
+        for i, surf in enumerate(cached_sensor_surfs):
+            screen.blit(surf, (68 + i * 150, 505))
 
         # Dropdown Menu (6 items)
         if menu_open:

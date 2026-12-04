@@ -2,6 +2,10 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-04] - [rpi] Optimasi render teks Pygame dan fallback status sensor kosong
+- `rpi_backend/display_ekspresi_pygame.py`: cegah alarm palsu `Kritis` saat `/sips/sensors` masih kosong (tampil `Menunggu Data Sensor ESP32...`), serta cache surface font untuk pill `ONLINE`/`OFFLINE`, teks status, dan panel 6 sensor agar CPU RPi tidak render font ulang tiap frame.
+- Verifikasi: `python3 setup.py --role rpi --verify`, `py_compile`, dan `bash -n run_all.sh` lulus.
+
 ## [2026-12-04] - [rpi] Status koneksi Firebase display, log error throttled, dan hapus file legacy
 - `rpi_backend/display_ekspresi_pygame.py`: tambah status koneksi Firebase (pill `ONLINE`/`OFFLINE` di kanan atas, peringatan jika koneksi terputus >10 detik atau gagal sejak awal), log error dicetak per 30 detik saja, dan helper `_bg_call` agar penulisan aktuator tidak melempar exception diam-diam.
 - Hapus file legacy `rpi_backend/assistant_ai_final.py` yang tidak dipakai `run_all.sh` dan referensi kode sudah tidak ada.
