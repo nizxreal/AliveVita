@@ -131,7 +131,7 @@ void readSoilSensor() {
   cycleSoilAttempted = true;
   if (result != soilNode.ku8MBSuccess) {
     soilValid = false;
-    Serial.printf("ESP1: [GAGAL] Soil Modbus Error: %u (Baud: %u)\n", result, currentSoilBaud);
+    Serial.printf("ESP1: [GAGAL] Soil Modbus Error: %u (Baud: %lu)\n", result, (unsigned long)currentSoilBaud);
     if (!soilBaudLocked) {
       currentSoilBaud = (currentSoilBaud == 4800) ? 9600 : 4800;
       Serial2.updateBaudRate(currentSoilBaud);
