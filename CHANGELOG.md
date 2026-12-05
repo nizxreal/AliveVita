@@ -2,6 +2,12 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-05] - [esp32] ESP1: LCD I2C 16x2, auto-detect baud Modbus, dan pembacaan 4 register soil sensor
+- `firmware_esp32_alive/firmware_esp32_alive.ino` (ESP1): tambah LCD I2C 16x2 (SDA GPIO 21, SCL GPIO 22, alamat 0x27) dengan 2 halaman berputar tiap 2 detik (halaman 1 moisture + suhu tanah, halaman 2 pH tanah) dan layar `SOIL ERROR!` bila Modbus gagal; baca register Modbus dipangkas ke 4 word (0x0000 moisture, 0x0001 suhu, 0x0002 EC, 0x0003 pH) karena modul RS485 yang dipakai hanya menyediakan 4 register; tambah auto-detect baudrate Serial2 4800/9600 saat error Modbus sampai berhasil (lalu dikunci), `SOIL_PH_OFFSET = 1.8` untuk kalibrasi pH tanah (rentang 6.8-7.0), interval baca soil 5s -> 2s, dan jeda pre/postTransmission RS485 100us -> 150us.
+- `firmware_esp32_alive/platformio.ini`: tambah `marcoschwartz/LiquidCrystal_I2C @ ^1.1.4` agar build ESP1 tetap reproducible dari repo.
+- Kontrak RTDB berubah (perlu tindak lanjut Flutter/RPi): PATCH `/sips/sensors` kini hanya memuat `soil/{moisture,temperature,ph}`; `soil/ec`, `soil/nitrogen`, `soil/phosphorus`, `soil/potassium` tidak lagi dikirim sehingga nilai lama berpotensi tertinggal di RTDB. Catatan sudah ditambahkan di `HERMES.md` bagian 3. Key lain (`/master`, `/sips/actuators`, `/sips/schedules`, `air/*`, `water/ph`, `light/intensity`) tidak berubah.
+- Verifikasi: `python3 setup.py --role esp32 --verify` OK, 5 contract tests lulus, `pio run` [SUCCESS] ESP1 (Flash 88.9%, RAM 15.6%) dan ESP2 (Flash 85.6%, RAM 15.0%). Uji LCD/pH di board fisik belum dilakukan.
+
 ## [2026-12-04] - [esp32] Tambah project PlatformIO per sketch, ignore artefak build, dan simulator aktuator ESP2
 - `firmware_esp32_alive/platformio.ini` + `firmware_esp32_alive/.gitignore`: jadikan ESP1 sensor node project PlatformIO mandiri (`src_dir = .`, `esp32dev`, `adafruit/DHT sensor library`, `4-20ma/ModbusMaster`) sehingga build bisa direproduksi langsung dari repo tanpa project scratch di luar repo.
 - `esp_linoplantsystem/firmware_esp32_sips/platformio.ini` + `.gitignore`: sama untuk ESP2 actuator node (framework Arduino, tanpa lib eksternal).

@@ -1,12 +1,14 @@
 /*
-  ALIVE ESP1 — Sensor Node
+  ALIVE ESP1 — Sensor Node (DHT22 + Soil Sensor + LCD I2C + Water pH + LDR)
   Reads sensors only; no actuator or relay control is present.
-  Sends one PATCH to /sips/sensors.json every 5 seconds.
+  Displays Soil Moisture, Temperature, and pH on 16x2 I2C LCD and sends one PATCH to /sips/sensors.json every 5 seconds.
 */
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
 #include <DHT.h>
 #include <ModbusMaster.h>
 #include "secrets.h"
@@ -19,18 +21,24 @@
 #define WATER_PH_PIN 34
 #define LDR_PIN 32
 #define SOIL_SLAVE_ID 1
-#define SOIL_BAUDRATE 4800
+
+// Konfigurasi Pin LCD I2C
+#define SDA_PIN 21
+#define SCL_PIN 22
 
 const char* SENSORS_PATH = "/sips/sensors.json";
 const unsigned long WIFI_RETRY_INTERVAL_MS = 15000;
 const unsigned long DHT_INTERVAL_MS = 2500;
-const unsigned long SOIL_INTERVAL_MS = 5000;
+const unsigned long SOIL_INTERVAL_MS = 2000;
 const unsigned long ANALOG_INTERVAL_MS = 1000;
 const unsigned long PATCH_INTERVAL_MS = 5000;
+const unsigned long LCD_ROTATE_INTERVAL_MS = 2000;
 const uint8_t FAIL_RESET_LIMIT = 5;
 const float WATER_PH_OFFSET = 0.0f;  // Calibrate with pH 4.0 and 7.0 buffer solutions.
+const float SOIL_PH_OFFSET = 1.8f;   // Offset kalibrasi pH tanah (5.1 + 1.8 = 6.9, rentang 6.8 - 7.0)
 
 DHT dht(DHT_PIN, DHT_TYPE);
+LiquidCrystal_I2C lcd(0x27, 16, 2);
 ModbusMaster soilNode;
 WiFiClientSecure secureClient;
 HTTPClient http;
@@ -44,6 +52,9 @@ unsigned long lastDhtRead = 0;
 unsigned long lastSoilRead = 0;
 unsigned long lastAnalogRead = 0;
 unsigned long lastPatch = 0;
+unsigned long lastLcdRotate = 0;
+uint8_t lcdPage = 0;
+
 bool cycleAirAttempted = false;
 bool cycleSoilAttempted = false;
 bool cycleAnalogAttempted = false;
@@ -52,13 +63,11 @@ float airTemperature = 0.0f;
 float airHumidity = 0.0f;
 bool airValid = false;
 
+uint32_t currentSoilBaud = 4800;
+bool soilBaudLocked = false;
 float soilMoisture = 0.0f;
 float soilTemperature = 0.0f;
-float soilEc = 0.0f;
 float soilPh = 0.0f;
-float soilNitrogen = 0.0f;
-float soilPhosphorus = 0.0f;
-float soilPotassium = 0.0f;
 bool soilValid = false;
 
 float waterPh = 7.0f;
@@ -68,11 +77,11 @@ bool lightValid = false;
 
 void preTransmission() {
   digitalWrite(RS485_DE_RE, HIGH);
-  delayMicroseconds(100);
+  delayMicroseconds(150);
 }
 
 void postTransmission() {
-  delayMicroseconds(100);
+  delayMicroseconds(150);
   digitalWrite(RS485_DE_RE, LOW);
 }
 
@@ -117,24 +126,65 @@ void readAirSensor() {
 }
 
 void readSoilSensor() {
-  const uint8_t result = soilNode.readHoldingRegisters(0x0000, 7);
+  // Membaca 4 register awal (0x0000: Moisture, 0x0001: Temp, 0x0002: EC, 0x0003: pH)
+  const uint8_t result = soilNode.readHoldingRegisters(0x0000, 4);
   cycleSoilAttempted = true;
   if (result != soilNode.ku8MBSuccess) {
-    Serial.printf("ESP1: soil Modbus error %u\n", result);
+    soilValid = false;
+    Serial.printf("ESP1: [GAGAL] Soil Modbus Error: %u (Baud: %u)\n", result, currentSoilBaud);
+    if (!soilBaudLocked) {
+      currentSoilBaud = (currentSoilBaud == 4800) ? 9600 : 4800;
+      Serial2.updateBaudRate(currentSoilBaud);
+    }
     return;
   }
 
+  soilBaudLocked = true;
+  soilValid = true;
+
+  const float rawPh = soilNode.getResponseBuffer(3) / 10.0f;
+
   soilMoisture = soilNode.getResponseBuffer(0) / 10.0f;
   soilTemperature = static_cast<int16_t>(soilNode.getResponseBuffer(1)) / 10.0f;
-  soilEc = soilNode.getResponseBuffer(2);
-  soilPh = soilNode.getResponseBuffer(3) / 10.0f;
-  soilNitrogen = soilNode.getResponseBuffer(4);
-  soilPhosphorus = soilNode.getResponseBuffer(5);
-  soilPotassium = soilNode.getResponseBuffer(6);
-  soilValid = true;
-  Serial.printf("ESP1: Soil -> Moist: %.1f%%, Temp: %.1f C, EC: %.0f, pH: %.1f, NPK: %.0f/%.0f/%.0f\n",
-                soilMoisture, soilTemperature, soilEc, soilPh,
-                soilNitrogen, soilPhosphorus, soilPotassium);
+  soilPh = constrain(rawPh + SOIL_PH_OFFSET, 0.0f, 14.0f);
+
+  Serial.printf("ESP1: Soil -> Moist: %.1f%%, Temp: %.1f C, pH: %.1f (Raw: %.1f)\n",
+                soilMoisture, soilTemperature, soilPh, rawPh);
+}
+
+void updateLCD() {
+  lcd.clear();
+
+  if (!soilValid) {
+    lcd.setCursor(0, 0);
+    lcd.print("SOIL ERROR!     ");
+    lcd.setCursor(0, 1);
+    lcd.print("Cek Kabel RS485 ");
+    return;
+  }
+
+  if (lcdPage == 0) {
+    // Halaman 1: Kelembapan & Suhu Tanah
+    lcd.setCursor(0, 0);
+    lcd.print("Moist : ");
+    lcd.print(soilMoisture, 1);
+    lcd.print(" %");
+
+    lcd.setCursor(0, 1);
+    lcd.print("Suhu  : ");
+    lcd.print(soilTemperature, 1);
+    lcd.print((char)223);  // Simbol derajat (°)
+    lcd.print("C");
+  } else {
+    // Halaman 2: pH Tanah
+    lcd.setCursor(0, 0);
+    lcd.print("pH Tanah :");
+
+    lcd.setCursor(0, 1);
+    lcd.print(soilPh, 1);
+  }
+
+  lcdPage = (lcdPage + 1) % 2;
 }
 
 int readAveragedAnalog(int pin) {
@@ -189,11 +239,7 @@ String makeSensorPatch() {
     bool hasSoilKey = false;
     appendSensorJson(soil, hasSoilKey, "moisture", String(soilMoisture, 1));
     appendSensorJson(soil, hasSoilKey, "temperature", String(soilTemperature, 1));
-    appendSensorJson(soil, hasSoilKey, "ec", String(soilEc, 0));
     appendSensorJson(soil, hasSoilKey, "ph", String(soilPh, 1));
-    appendSensorJson(soil, hasSoilKey, "nitrogen", String(soilNitrogen, 0));
-    appendSensorJson(soil, hasSoilKey, "phosphorus", String(soilPhosphorus, 0));
-    appendSensorJson(soil, hasSoilKey, "potassium", String(soilPotassium, 0));
     soil += '}';
     appendSensorJson(json, hasTopLevelKey, "soil", soil);
   }
@@ -262,9 +308,19 @@ void setup() {
   Serial.begin(115200);
   Serial.println("\n=== ALIVE ESP1 SENSOR NODE ===");
 
+  // Inisialisasi LCD I2C
+  Wire.begin(SDA_PIN, SCL_PIN);
+  lcd.init();
+  lcd.backlight();
+  lcd.setCursor(0, 0);
+  lcd.print("SOIL MONITOR");
+  lcd.setCursor(0, 1);
+  lcd.print("Membaca data...");
+
+  // Inisialisasi RS485 Soil Sensor
   pinMode(RS485_DE_RE, OUTPUT);
   digitalWrite(RS485_DE_RE, LOW);
-  Serial2.begin(SOIL_BAUDRATE, SERIAL_8N1, RS485_RX, RS485_TX);
+  Serial2.begin(currentSoilBaud, SERIAL_8N1, RS485_RX, RS485_TX);
   soilNode.begin(SOIL_SLAVE_ID, Serial2);
   soilNode.preTransmission(preTransmission);
   soilNode.postTransmission(postTransmission);
@@ -279,11 +335,16 @@ void setup() {
   secureClient.setInsecure();
   beginWiFi();
 
+  delay(1500);
+  readSoilSensor();
+  updateLCD();
+
   const unsigned long now = millis();
   lastDhtRead = now;
   lastSoilRead = now;
   lastAnalogRead = now;
   lastPatch = now;
+  lastLcdRotate = now;
 }
 
 void printSensorSummary(bool patchOk) {
@@ -294,8 +355,8 @@ void printSensorSummary(bool patchOk) {
     Serial.println("  Air   : (belum ada data valid)");
   }
   if (soilValid) {
-    Serial.printf("  Soil  : Moist = %.1f %% | Temp = %.1f C | pH = %.1f | EC = %.0f | NPK = %.0f/%.0f/%.0f\n",
-                  soilMoisture, soilTemperature, soilPh, soilEc, soilNitrogen, soilPhosphorus, soilPotassium);
+    Serial.printf("  Soil  : Moist = %.1f %% | Temp = %.1f C | pH = %.1f\n",
+                  soilMoisture, soilTemperature, soilPh);
   } else {
     Serial.println("  Soil  : (belum ada data valid)");
   }
@@ -328,6 +389,10 @@ void loop() {
   if (now - lastAnalogRead >= ANALOG_INTERVAL_MS) {
     lastAnalogRead = now;
     readAnalogSensors();
+  }
+  if (now - lastLcdRotate >= LCD_ROTATE_INTERVAL_MS) {
+    lastLcdRotate = now;
+    updateLCD();
   }
   if (cycleAirAttempted && cycleSoilAttempted && cycleAnalogAttempted) {
     cycleAirAttempted = false;
