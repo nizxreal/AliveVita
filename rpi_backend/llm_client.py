@@ -66,17 +66,21 @@ class LLMClient:
             "max_tokens": 150,
         }
 
-        try:
-            resp = self.session.post(self.endpoint, headers=headers, json=payload, timeout=20)
-            resp.raise_for_status()
-            data = resp.json()
-            choices = data.get("choices") or []
-            if choices:
-                content = (choices[0].get("message") or {}).get("content", "")
-                if content:
-                    return content.strip()
-        except Exception as e:
-            print(f"(Error LLM 9router: {str(e)[:140]})")
+        for attempt in range(2):
+            try:
+                resp = self.session.post(self.endpoint, headers=headers, json=payload, timeout=20)
+                resp.raise_for_status()
+                data = resp.json()
+                choices = data.get("choices") or []
+                if choices:
+                    content = (choices[0].get("message") or {}).get("content", "")
+                    if content:
+                        return content.strip()
+                return None
+            except Exception as e:
+                if attempt == 0:
+                    continue
+                print(f"(Error LLM 9router: {str(e)[:140]})")
 
         return None
 

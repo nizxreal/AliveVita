@@ -20,11 +20,12 @@ done
 export DISPLAY=:0
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 
-# Kill semua proses lama sebelum start ulang
+# Kill semua proses lama & bersihkan flag sisa sebelum start ulang
 echo "Membersihkan proses lama..."
 pkill -9 -f 'python3 display_ekspresi_pygame' 2>/dev/null
 pkill -9 -f 'python3 assistant_ai' 2>/dev/null
 pkill -9 -f '9router' 2>/dev/null
+rm -f /tmp/assistant_mic_muted /tmp/smile_talk_hold /tmp/smile_listening /tmp/smile_talking
 sleep 2
 
 # Cari binary 9router
