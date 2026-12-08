@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import sys, time, math, random, os, signal, threading, subprocess, pygame
+import sys, time, math, random, os, signal, threading, subprocess, textwrap, pygame
 from firebase_client import FirebaseRTDB
 
 WIDTH, HEIGHT, FPS = 1024, 600, 30
@@ -399,6 +399,7 @@ def main():
     btn_close_modal = pygame.Rect(412, 415, 200, 46)
 
     btn_hamburger = pygame.Rect(40, 32, 52, 44)
+    btn_hamburger_hit = btn_hamburger.inflate(28, 28)
     menu_open = False
     show_manual_modal = False
     show_log_modal = False
@@ -431,13 +432,17 @@ def main():
     dim_overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
     dim_overlay.fill((0, 0, 0, 125))
     conn_rect = pygame.Rect(WIDTH - 150, 16, 130, 36)
-    btn_talk = pygame.Rect(WIDTH - 205, 540, 185, 44)
+    MIC_CENTER = (WIDTH - 56, 558)
+    MIC_RADIUS = 28
+    is_holding_mic = False
     conn_lbl_online = f_modal_sub.render('ONLINE', True, (50, 55, 65))
     conn_lbl_offline = f_modal_sub.render('OFFLINE', True, (50, 55, 65))
     cached_st_key = None
     cached_st_surf = None
     cached_sensor_key = None
     cached_sensor_surfs = []
+    last_ticker_update = 0.0
+    latest_log_line = ''
 
     fb = FirebaseSync()
     last_log_update = 0.0
@@ -463,10 +468,24 @@ def main():
         if show_log_modal and (now - last_log_update > 0.6):
             cached_logs = get_recent_logs(15)
             last_log_update = now
+        if now - last_ticker_update > 0.5:
+            rec = get_recent_logs(1)
+            latest_log_line = rec[-1] if rec else ''
+            last_ticker_update = now
 
         for ev in pygame.event.get():
             if ev.type == pygame.QUIT: do_logout()
             elif ev.type == pygame.KEYDOWN and ev.key in (pygame.K_ESCAPE, pygame.K_q): do_logout()
+            elif ev.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP) and getattr(ev, 'touch', False):
+                continue
+            elif ev.type in (pygame.MOUSEBUTTONUP, pygame.FINGERUP):
+                if is_holding_mic:
+                    is_holding_mic = False
+                    try:
+                        if os.path.exists('/tmp/smile_talk_hold'):
+                            os.remove('/tmp/smile_talk_hold')
+                    except OSError:
+                        pass
             elif ev.type in (pygame.MOUSEBUTTONDOWN, pygame.FINGERDOWN):
                 pos = ev.pos if ev.type == pygame.MOUSEBUTTONDOWN else (int(ev.x * WIDTH), int(ev.y * HEIGHT))
 
@@ -538,15 +557,18 @@ def main():
                         last_log_update = now
                     elif item_logout_rect.collidepoint(pos):
                         do_logout()
-                    elif btn_hamburger.collidepoint(pos): menu_open = False
+                    elif btn_hamburger_hit.collidepoint(pos): menu_open = False
                     else: menu_open = False
                     continue
 
-                if btn_hamburger.collidepoint(pos): menu_open = True
-                elif btn_talk.collidepoint(pos):
-                    if not os.path.exists('/tmp/assistant_mic_muted') and not os.path.exists('/tmp/smile_listening') and not os.path.exists('/tmp/smile_talking'):
+                dx_m = pos[0] - MIC_CENTER[0]
+                dy_m = pos[1] - MIC_CENTER[1]
+                if btn_hamburger_hit.collidepoint(pos): menu_open = True
+                elif (dx_m * dx_m + dy_m * dy_m) <= (MIC_RADIUS + 10) ** 2:
+                    if not os.path.exists('/tmp/assistant_mic_muted') and not os.path.exists('/tmp/smile_talking'):
+                        is_holding_mic = True
                         try:
-                            with open('/tmp/smile_talk_trigger', 'w') as f:
+                            with open('/tmp/smile_talk_hold', 'w') as f:
                                 f.write('1')
                         except OSError:
                             pass
@@ -621,22 +643,35 @@ def main():
                 pygame.draw.rect(screen, (220, 60, 70), pill_rect, 1, border_radius=8)
             screen.blit(surf, (68 + i * 150, 479))
 
-        # Push-to-Talk Button (bottom-right)
+        # 1-Line Live Log Ticker (bottom-left)
+        if latest_log_line:
+            if '[User]' in latest_log_line: tk_col = (25, 135, 84)
+            elif '[AI]' in latest_log_line: tk_col = (30, 110, 200)
+            elif 'error' in latest_log_line.lower(): tk_col = (210, 40, 50)
+            else: tk_col = (100, 105, 115)
+            tk_txt = latest_log_line if len(latest_log_line) <= 78 else latest_log_line[:75] + '...'
+            tk_surf = f_modal_sub.render(tk_txt, True, tk_col)
+            screen.blit(tk_surf, (54, 549))
+
+        # Circular Hold-to-Talk Mic Button (bottom-right)
         is_muted = os.path.exists('/tmp/assistant_mic_muted')
-        is_listening = os.path.exists('/tmp/smile_listening')
-        is_pending = os.path.exists('/tmp/smile_talk_trigger')
+        is_listening = os.path.exists('/tmp/smile_listening') or is_holding_mic
         if is_muted:
-            talk_col, talk_lbl = (140, 148, 160), '🎤 Mic Mati'
+            mic_col = (140, 148, 160)
         elif is_listening:
-            talk_col, talk_lbl = (30, 180, 80), '🎤 Mendengarkan...'
-        elif face.is_talking or is_pending:
-            talk_col, talk_lbl = (230, 120, 20), '🔊 Menjawab...'
+            mic_col = (30, 180, 80)
+        elif face.is_talking:
+            mic_col = (230, 120, 20)
         else:
-            talk_col, talk_lbl = (30, 136, 229), '🎤 Bicara'
-        pygame.draw.rect(screen, talk_col, btn_talk, border_radius=12)
-        pygame.draw.rect(screen, (255, 255, 255), btn_talk, 2, border_radius=12)
-        t_talk = f_btn.render(talk_lbl, True, (255, 255, 255))
-        screen.blit(t_talk, t_talk.get_rect(center=btn_talk.center))
+            mic_col = (30, 136, 229)
+        cx, cy = MIC_CENTER
+        pygame.draw.circle(screen, mic_col, (cx, cy), MIC_RADIUS)
+        pygame.draw.circle(screen, (255, 255, 255), (cx, cy), MIC_RADIUS, 2)
+        # Vector microphone icon inside circle
+        pygame.draw.rect(screen, (255, 255, 255), (cx - 5, cy - 13, 10, 15), border_radius=5)
+        pygame.draw.arc(screen, (255, 255, 255), (cx - 9, cy - 8, 18, 16), math.pi, 2 * math.pi, 2)
+        pygame.draw.line(screen, (255, 255, 255), (cx, cy + 8), (cx, cy + 13), 2)
+        pygame.draw.line(screen, (255, 255, 255), (cx - 6, cy + 13), (cx + 6, cy + 13), 2)
 
         # Dropdown Menu (6 items)
         if menu_open:
@@ -756,14 +791,16 @@ def main():
 
             pygame.draw.line(screen, (45, 55, 70), (95, 90), (925, 90), 1)
 
-            for i, line in enumerate(cached_logs):
+            wrapped_rows = []
+            for line in cached_logs:
                 if '[User]' in line: col = (110, 235, 140)
                 elif '[AI]' in line: col = (255, 215, 100)
                 elif '[Mendengarkan' in line: col = (120, 185, 255)
                 elif 'error' in line.lower() or 'exception' in line.lower() or 'died' in line.lower(): col = (255, 120, 120)
                 else: col = (205, 215, 225)
-
-                txt_disp = line if len(line) <= 90 else line[:87] + '...'
+                for chunk in (textwrap.wrap(line, width=82) or ['']):
+                    wrapped_rows.append((chunk, col))
+            for i, (txt_disp, col) in enumerate(wrapped_rows[-15:]):
                 l_surf = f_log.render(txt_disp, True, col)
                 screen.blit(l_surf, (105, 102 + i * 26))
 

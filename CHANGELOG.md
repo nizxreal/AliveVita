@@ -2,6 +2,11 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-08] - [rpi] Hold-to-Talk tombol mic lingkaran, fix sentuh hamburger, log ticker 1 baris & wrap modal log
+- `rpi_backend/assistant_ai.py`: ubah ke mode Hold-to-Talk (`HOLD_FLAG = /tmp/smile_talk_hold`), hapus deteksi suara/hening VAD & ucapan `"Siap mendengarkan."`, rekam hanya selama tombol mic ditahan.
+- `rpi_backend/display_ekspresi_pygame.py`: ganti tombol `Bicara` dengan tombol mic lingkaran di kanan bawah (tahan untuk bicara, lepas untuk proses), perbaiki bug double-event sentuh layar (`ev.touch`) & perbesar hit-box hamburger (`inflate(28, 28)`), tambah 1 baris log terbaru di bawah layar, serta wrap baris panjang di modal Log AI (`textwrap.wrap`).
+- Verifikasi: `python3 setup.py --role rpi --verify` lulus.
+
 ## [2026-12-08] - [flutter] Rapikan kartu aktuator Schedule (hapus GPIO, Solenoid Manual Only, Drainase ON=CLOSE)
 - `lib/schedule_page.dart`: hapus semua label `GPIO` di Water Pump, Mist Pump, Solenoid Isi Air, dan Drainase Motor DC; pertahankan hanya `Manual Only` pada Solenoid Isi Air; ubah switch Drainase Motor DC agar `ON = close` dan `OFF = open`, hapus teks `MATI (TUTUP / OFF)`, dan tampilkan pill `OPEN` / `CLOSE` (atau `ERROR`).
 - Verifikasi: `python3 setup.py --role flutter --verify` (`flutter analyze --no-fatal-infos` & `flutter test`) lulus 0 error.

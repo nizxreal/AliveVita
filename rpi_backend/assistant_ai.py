@@ -24,15 +24,12 @@ load_dotenv()
 
 SAMPLE_RATE = 16000
 CHANNELS = 1
-MAX_RECORD_SEC = 12.0
-SILENCE_TIMEOUT_SEC = 2.0
-WAIT_SPEECH_SEC = 5.0
-ENERGY_THRESHOLD = 350
+MAX_RECORD_SEC = 20.0
 VOICE_ID = os.getenv("TTS_VOICE", "id-ID-GadisNeural")
 TTS_RATE = os.getenv("TTS_RATE", "+5%")
 TTS_PITCH = os.getenv("TTS_PITCH", "+0Hz")
 TALKING_FLAG = "/tmp/smile_talking"
-TALK_TRIGGER_FLAG = "/tmp/smile_talk_trigger"
+HOLD_FLAG = "/tmp/smile_talk_hold"
 LISTENING_FLAG = "/tmp/smile_listening"
 
 _recognizer = sr.Recognizer()
@@ -165,52 +162,30 @@ def _get_input_sample_rate(mic_idx):
     return _cached_sample_rate
 
 
-def listen_sounddevice():
-    """Rekam dari mic dengan deteksi suara/hening cepat, kirim ke Google STT."""
+def listen_hold_to_talk():
+    """Rekam suara hanya selama tombol mic ditahan (HOLD_FLAG aktif), lalu kirim ke Google STT."""
     try:
         mic_idx = find_input_device()
         if mic_idx is None:
             print("(Mic input belum terdeteksi)")
             return None
-        print("[Mendengarkan...]")
+        print("[Mendengarkan (tahan tombol mic)...]")
         rate = _get_input_sample_rate(mic_idx)
         chunk_samples = int(rate * 0.1)
-        pre_roll = deque(maxlen=3)
         frames = []
-        speech_started = False
-        last_voice_time = time.monotonic()
-        start_time = last_voice_time
+        start_time = time.monotonic()
 
         with sd.InputStream(samplerate=rate, channels=CHANNELS, dtype="int16", device=mic_idx, blocksize=chunk_samples) as stream:
-            while True:
+            while os.path.exists(HOLD_FLAG):
                 if os.path.exists("/tmp/assistant_mic_muted"):
                     return None
                 data, _ = stream.read(chunk_samples)
-                chunk = data.copy()
-                now = time.monotonic()
-                peak = int(np.max(np.abs(chunk)))
-
-                if peak >= ENERGY_THRESHOLD:
-                    if not speech_started:
-                        speech_started = True
-                        frames.extend(pre_roll)
-                    last_voice_time = now
-
-                if speech_started:
-                    frames.append(chunk)
-                    if (now - last_voice_time) >= SILENCE_TIMEOUT_SEC:
-                        break
-                else:
-                    pre_roll.append(chunk)
-                    if (now - start_time) >= WAIT_SPEECH_SEC:
-                        print("(Tidak ada suara terdeteksi)")
-                        return None
-
-                if (now - start_time) >= MAX_RECORD_SEC:
+                frames.append(data.copy())
+                if (time.monotonic() - start_time) >= MAX_RECORD_SEC:
                     break
 
-        if not speech_started or not frames:
-            print("(Suara terlalu pelan)")
+        if len(frames) < 3:
+            print("(Rekaman terlalu singkat)")
             return None
 
         recording = np.concatenate(frames, axis=0)
@@ -303,31 +278,29 @@ async def main():
     global _cached_sensor_context
     _set_talking(False)
     _set_flag(LISTENING_FLAG, False)
-    _set_flag(TALK_TRIGGER_FLAG, False)
+    _set_flag(HOLD_FLAG, False)
     db = FirebaseRTDB()
     llm = LLMClient()
     switch_delay = 10.0
     last_fill_cmd_ts = 0.0
     last_drain_cmd_ts = 0.0
     print("=" * 60)
-    print("ALIVE / smile AI VOICE ASSISTANT (Push-to-Talk LCD)")
-    print("Tekan tombol Bicara di LCD untuk mulai berbicara.")
+    print("ALIVE / smile AI VOICE ASSISTANT (Hold-to-Talk LCD)")
+    print("Tahan tombol mic di LCD untuk mulai berbicara.")
     print("=" * 60)
 
     sched_task = asyncio.create_task(schedule_loop(db))
-    await speak("Sistem ALIVE siap. Tekan tombol bicara jika perlu bantuan.")
+    await speak("Sistem ALIVE siap. Tahan tombol mic jika perlu bantuan.")
 
     try:
         while True:
-            if os.path.exists("/tmp/assistant_mic_muted") or not os.path.exists(TALK_TRIGGER_FLAG):
-                await asyncio.sleep(0.15)
+            if os.path.exists("/tmp/assistant_mic_muted") or not os.path.exists(HOLD_FLAG):
+                await asyncio.sleep(0.05)
                 continue
 
-            _set_flag(TALK_TRIGGER_FLAG, False)
-            await speak("Siap mendengarkan.")
             _set_flag(LISTENING_FLAG, True)
             try:
-                user_input = await asyncio.to_thread(listen_sounddevice)
+                user_input = await asyncio.to_thread(listen_hold_to_talk)
             finally:
                 _set_flag(LISTENING_FLAG, False)
             if not user_input:
@@ -405,7 +378,7 @@ async def main():
         sched_task.cancel()
         _set_talking(False)
         _set_flag(LISTENING_FLAG, False)
-        _set_flag(TALK_TRIGGER_FLAG, False)
+        _set_flag(HOLD_FLAG, False)
 
 
 if __name__ == "__main__":
