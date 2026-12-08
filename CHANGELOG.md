@@ -2,6 +2,10 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-08] - [rpi] Longgarkan intent sensor & tambah keyword water/mist pump
+- `rpi_backend/intent.py`: tambah `water pump`/`waterpump`, `mist pump`/`mistpump`/`kabut`, dan `fill valve` ke keyword aktuator serta prioritaskan routing aktuator sebelum sensor; tambahkan `ADVICE_WORDS` agar pertanyaan saran/cara tentang kelembapan/suhu/pH diteruskan ke AI (bukan dijawab template pembacaan sensor).
+- Verifikasi: `python3 setup.py --role rpi --verify`, assert test `route_intent`, dan deploy ke RPi (`100.66.206.83`) lulus.
+
 ## [2026-12-08] - [rpi] Hold-to-Talk tombol mic lingkaran, fix sentuh hamburger, log ticker 1 baris & wrap modal log
 - `rpi_backend/assistant_ai.py`: ubah ke mode Hold-to-Talk (`HOLD_FLAG = /tmp/smile_talk_hold`), hapus deteksi suara/hening VAD & ucapan `"Siap mendengarkan."`, rekam hanya selama tombol mic ditahan.
 - `rpi_backend/display_ekspresi_pygame.py`: ganti tombol `Bicara` dengan tombol mic lingkaran di kanan bawah (tahan untuk bicara, lepas untuk proses), perbaiki bug double-event sentuh layar (`ev.touch`) & perbesar hit-box hamburger (`inflate(28, 28)`), tambah 1 baris log terbaru di bawah layar, serta wrap baris panjang di modal Log AI (`textwrap.wrap`).

@@ -3,11 +3,12 @@
 STOP_WORDS = ("keluar", "berhenti", "selesai", "stop")
 GREETING_WORDS = ("halo", "hai", "hello", "hy", "selamat", "pagi", "siang", "sore", "malam", "apa kabar", "kabar")
 SENSOR_WORDS = ("status tanaman", "kondisi tanaman", "suhu", "kelembapan", "kelembaban", "ph", "cahaya", "ldr", "intensitas", "ph air", "nutrisi", "ec", "npk", "sensor", "data sensor")
+ADVICE_WORDS = ("harus dilakukan", "apa yang harus", "bagaimana jika", "gimana kalau", "cara", "tips", "solusi", "kenapa", "mengapa", "sebab", "range", "rentang", "ideal", "ambang")
 MASTER_WORDS = ("mode otomatis", "mode auto", "mode manual", "ubah ke auto", "ubah ke otomatis", "ubah ke manual", "cek mode", "status mode")
 STOP_ALL_WORDS = ("matikan semua", "matikan semuanya", "stop semua", "hentikan semua", "nonaktifkan semua")
-WATER_PUMP_WORDS = ("pompa air", "pompa penyiraman", "siram", "penyiraman")
-MIST_PUMP_WORDS = ("pompa kabut", "pompa pengkabutan", "mist")
-FILL_VALVE_WORDS = ("isi air", "solenoid", "pengisian air", "kran air")
+WATER_PUMP_WORDS = ("water pump", "waterpump", "pompa air", "pompa penyiraman", "siram", "penyiraman")
+MIST_PUMP_WORDS = ("mist pump", "mistpump", "pompa kabut", "pompa pengkabutan", "kabut", "mist")
+FILL_VALVE_WORDS = ("isi air", "solenoid", "pengisian air", "kran air", "fill valve")
 DRAIN_WORDS = ("drainase", "kuras", "buang air", "saluran air")
 ON_WORDS = ("nyalakan", "hidupkan", "aktifkan", "mulai", "sirami", "siram", "buka")
 OFF_WORDS = ("matikan", "hentikan", "stop", "nonaktifkan", "tutup")
@@ -59,9 +60,6 @@ def route_intent(text: str) -> dict:
             return {"type": "master", "auto": True}
         return {"type": "master_status"}
 
-    if any(w in t for w in SENSOR_WORDS):
-        return {"type": "sensor"}
-
     if any(w in t for w in DRAIN_WORDS):
         if any(w in t for w in DRAIN_STOP_WORDS):
             return {"type": "drain", "cmd": "stop"}
@@ -78,6 +76,9 @@ def route_intent(text: str) -> dict:
                 return {"type": "actuator", "target": target, "state": state}
             if any(w in t for w in ACTUATOR_QUERY_WORDS):
                 return {"type": "actuator_status", "target": target}
+
+    if any(w in t for w in SENSOR_WORDS) and not any(w in t for w in ADVICE_WORDS):
+        return {"type": "sensor"}
 
     if any(w in t for w in CHAT_WORDS):
         return {"type": "chat", "query": t}
