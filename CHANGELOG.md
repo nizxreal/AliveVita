@@ -2,6 +2,12 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-08] - [rpi] Perbaiki routing pertanyaan juri/OOD, akurasi prompt sistem ALIVE, dan streaming TTS
+- `rpi_backend/intent.py`: pisahkan pertanyaan (`is_question`) agar kalimat seperti *"kapan pompa air menyala?"*, *"apa fungsi solenoid & drainase?"*, dan *"boleh siram pakai kopi?"* selalu masuk ke AI (tidak memicu `actuator`/`drain_status`/`sensor`), serta hapus `"pompa"` dari `ACTUATOR_QUERY_WORDS`.
+- `rpi_backend/llm_client.py`: perbarui `SYSTEM_PROMPT` dengan fakta arsitektur ALIVE yang akurat (dual ESP32 + RPi, AUTO 60/80% & 60/70%, Solenoid Manual Only, Drainase manual motor DC + limit switch, mode offline lokal) dan naikkan `max_tokens` ke `220` agar kalimat tidak terpotong.
+- `rpi_backend/assistant_ai.py`: ubah `speak()` ke streaming pipe `edge_tts` -> `ffmpeg` -> `aplay` via `os.pipe()` tanpa file temp disk untuk memangkas delay suara.
+- Verifikasi: `python3 setup.py --role rpi --verify`, tes 7 pertanyaan juri/OOD + streaming `speak()` di RPi (`100.66.206.83`) lulus bersih.
+
 ## [2026-12-08] - [rpi] Longgarkan intent sensor & tambah keyword water/mist pump
 - `rpi_backend/intent.py`: tambah `water pump`/`waterpump`, `mist pump`/`mistpump`/`kabut`, dan `fill valve` ke keyword aktuator serta prioritaskan routing aktuator sebelum sensor; tambahkan `ADVICE_WORDS` agar pertanyaan saran/cara tentang kelembapan/suhu/pH diteruskan ke AI (bukan dijawab template pembacaan sensor).
 - Verifikasi: `python3 setup.py --role rpi --verify`, assert test `route_intent`, dan deploy ke RPi (`100.66.206.83`) lulus.

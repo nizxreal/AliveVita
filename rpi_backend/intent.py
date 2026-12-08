@@ -8,10 +8,11 @@ ADVICE_WORDS = (
     "solusi", "kenapa", "mengapa", "sebab", "range", "rentang", "ideal", "ambang",
     "apa itu", "itu apa", "pengertian", "arti ", "maksud", "sebaiknya", "normalnya",
     "jika ", "kalau ", "saat ", "ketika ", "apabila ", "manusia", "tubuh", "jelaskan",
+    "kapan", "fungsi", "tujuan", "kelebihan", "keunggulan", "boleh", "apakah", "?",
 )
 MASTER_WORDS = ("mode otomatis", "mode auto", "mode manual", "ubah ke auto", "ubah ke otomatis", "ubah ke manual", "cek mode", "status mode")
 STOP_ALL_WORDS = ("matikan semua", "matikan semuanya", "stop semua", "hentikan semua", "nonaktifkan semua")
-WATER_PUMP_WORDS = ("water pump", "waterpump", "pompa air", "pompa penyiraman", "siram", "penyiraman")
+WATER_PUMP_WORDS = ("water pump", "waterpump", "pompa air", "pompa penyiraman", "penyiraman")
 MIST_PUMP_WORDS = ("mist pump", "mistpump", "pompa kabut", "pompa pengkabutan", "kabut", "mist")
 FILL_VALVE_WORDS = ("isi air", "solenoid", "pengisian air", "kran air", "fill valve", "valve")
 DRAIN_WORDS = ("drainase", "drain", "kuras", "buang air", "saluran air", "pembuangan")
@@ -40,7 +41,7 @@ CHAT_WORDS = (
     "beda", "perbedaan", "robot", "manusia", "kopi", "boba", "curhat",
     "galau", "cemberut", "gebetan"
 )
-ACTUATOR_QUERY_WORDS = ("aktuator", "pompa", "status", "kondisi", "cek")
+ACTUATOR_QUERY_WORDS = ("aktuator", "status", "kondisi", "cek")
 PLANT_CONTEXT_WORDS = ("tanaman", "sensor", "suhu", "kelembapan", "ph", "pompa", "siram", "air", "kabut", "cahaya", "ldr", "drainase", "solenoid", "semua", "mode", "otomatis", "manual")
 UNKNOWN_REPLY = "Bisa ulangi pertanyaannya?"
 
@@ -65,7 +66,9 @@ def route_intent(text: str) -> dict:
             return {"type": "master", "auto": True}
         return {"type": "master_status"}
 
-    if any(w in t for w in DRAIN_WORDS):
+    is_question = any(w in t for w in ADVICE_WORDS)
+
+    if not is_question and any(w in t for w in DRAIN_WORDS):
         if any(w in t for w in DRAIN_STOP_WORDS):
             return {"type": "drain", "cmd": "stop"}
         if any(w in t for w in DRAIN_OPEN_WORDS):
@@ -74,15 +77,18 @@ def route_intent(text: str) -> dict:
             return {"type": "drain", "cmd": "close"}
         return {"type": "drain_status"}
 
-    for target, words in (("water", WATER_PUMP_WORDS), ("mist", MIST_PUMP_WORDS), ("fill", FILL_VALVE_WORDS)):
-        if any(w in t for w in words):
-            state = True if any(w in t for w in ON_WORDS) else False if any(w in t for w in OFF_WORDS) else None
-            if state is not None:
-                return {"type": "actuator", "target": target, "state": state}
-            if any(w in t for w in ACTUATOR_QUERY_WORDS):
-                return {"type": "actuator_status", "target": target}
+    if not is_question:
+        for target, words in (("water", WATER_PUMP_WORDS), ("mist", MIST_PUMP_WORDS), ("fill", FILL_VALVE_WORDS)):
+            if any(w in t for w in words):
+                state = True if any(w in t for w in ON_WORDS) else False if any(w in t for w in OFF_WORDS) else None
+                if state is not None:
+                    return {"type": "actuator", "target": target, "state": state}
+                if any(w in t for w in ACTUATOR_QUERY_WORDS):
+                    return {"type": "actuator_status", "target": target}
+        if t.strip() in ("siram", "siram tanaman", "sirami tanaman", "tolong siram", "tolong sirami"):
+            return {"type": "actuator", "target": "water", "state": True}
 
-    if any(w in t for w in SENSOR_WORDS) and not any(w in t for w in ADVICE_WORDS):
+    if any(w in t for w in SENSOR_WORDS) and not is_question:
         return {"type": "sensor"}
 
     if t:

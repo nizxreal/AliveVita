@@ -81,7 +81,7 @@ def _set_talking(active: bool):
 
 
 async def speak(text):
-    """Generate suara dengan edge-tts dan putar non-blocking via aplay."""
+    """Generate suara dengan edge-tts streaming pipe ke ffmpeg -> aplay (minim delay disk I/O)."""
     print("[AI]:", text)
     temp_mp3 = "/tmp/temp_response.mp3"
     temp_wav = "/tmp/temp_response.wav"
@@ -89,9 +89,42 @@ async def speak(text):
     try:
         try:
             import edge_tts  # type: ignore[import-not-found]
-            await edge_tts.Communicate(
-                text, VOICE_ID, rate=TTS_RATE, pitch=TTS_PITCH
-            ).save(temp_mp3)
+            r_fd, w_fd = os.pipe()
+            try:
+                conv = await asyncio.create_subprocess_exec(
+                    "ffmpeg", "-y", "-loglevel", "quiet",
+                    "-f", "mp3", "-i", "pipe:0",
+                    "-ac", "1", "-ar", "22050", "-f", "wav", "pipe:1",
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=w_fd,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                play = await asyncio.create_subprocess_exec(
+                    "aplay", "-q", "-D", find_playback_device(), "-",
+                    stdin=r_fd,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+            finally:
+                os.close(w_fd)
+                os.close(r_fd)
+            _set_talking(True)
+            comm = edge_tts.Communicate(text, VOICE_ID, rate=TTS_RATE, pitch=TTS_PITCH)
+            stream_gen = comm.stream()
+            try:
+                async for chunk in stream_gen:
+                    if chunk.get("type") == "audio" and conv.stdin is not None:
+                        try:
+                            conv.stdin.write(chunk["data"])
+                            await conv.stdin.drain()
+                        except (BrokenPipeError, ConnectionError):
+                            break
+            finally:
+                await stream_gen.aclose()
+            if conv.stdin is not None and not conv.stdin.is_closing():
+                conv.stdin.close()
+            await asyncio.gather(conv.wait(), play.wait(), return_exceptions=True)
+            return
         except ImportError:
             proc = await asyncio.create_subprocess_exec(
                 "edge-tts", "--text", text, "--voice", VOICE_ID,
@@ -111,7 +144,7 @@ async def speak(text):
             if await conv.wait() == 0:
                 _set_talking(True)
                 play = await asyncio.create_subprocess_exec(
-                    "aplay", "-D", find_playback_device(), temp_wav,
+                    "aplay", "-q", "-D", find_playback_device(), temp_wav,
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
                 )
