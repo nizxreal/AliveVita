@@ -2,6 +2,13 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-08] - [rpi] Migrasi 9router, Push-to-Talk LCD, mapping AUTO ALIVE, dan preview HTML
+- `rpi_backend/llm_client.py`, `rpi_backend/assistant_ai.py`, `rpi_backend/intent.py`, `rpi_backend/.env.example`: migrasi LLM dari Gemini ke OpenAI-compatible 9router (`LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`), longgarkan prompt/hapus jawaban template `local_answer()` dengan tetap menolak pertanyaan nyeleneh, ubah voice assistant ke Push-to-Talk via `/tmp/smile_talk_trigger` (jeda hening 2 detik), serta tambah jeda 10 detik antar perintah buka/tutup solenoid isi air & drainase.
+- `rpi_backend/display_ekspresi_pygame.py`: sesuaikan mapping ekspresi Mode AUTO ALIVE (`sm < 60%`, `h < 60%`) dengan highlight merah pada sensor pemicu, geser posisi tombol hamburger ke `(40, 32)`, tambah tombol Push-to-Talk di kanan bawah, serta delay 10 detik buka/tutup `fill_valve` & `drain_cmd`.
+- `rpi_backend/run_all.sh`: jalankan `9router --no-browser --skip-update -p 20128` otomatis saat boot bersama display & assistant.
+- `rpi_backend/preview_ekspresi.html`: tambah preview HTML interaktif lengkap (4 mood, input sensor custom, menu hamburger, tombol Push-to-Talk).
+- Verifikasi: `python3 setup.py --role rpi --verify`, tes live `9router` + Push-to-Talk + mapping di RPi (`smile-display.service` active) lulus.
+
 ## [2026-12-05] - [esp32] ESP1: LCD I2C 16x2, auto-detect baud Modbus, dan pembacaan 4 register soil sensor
 - `firmware_esp32_alive/firmware_esp32_alive.ino` (ESP1): tambah LCD I2C 16x2 (SDA GPIO 21, SCL GPIO 22, alamat 0x27) dengan 2 halaman berputar tiap 2 detik (halaman 1 moisture + suhu tanah, halaman 2 pH tanah) dan layar `SOIL ERROR!` bila Modbus gagal; baca register Modbus dipangkas ke 4 word (0x0000 moisture, 0x0001 suhu, 0x0002 EC, 0x0003 pH) karena modul RS485 yang dipakai hanya menyediakan 4 register; tambah auto-detect baudrate Serial2 4800/9600 saat error Modbus sampai berhasil (lalu dikunci), `SOIL_PH_OFFSET = 1.8` untuk kalibrasi pH tanah (rentang 6.8-7.0), interval baca soil 5s -> 2s, dan jeda pre/postTransmission RS485 100us -> 150us.
 - `firmware_esp32_alive/platformio.ini`: tambah `marcoschwartz/LiquidCrystal_I2C @ ^1.1.4` agar build ESP1 tetap reproducible dari repo.

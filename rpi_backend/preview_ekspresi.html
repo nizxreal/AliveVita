@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>ALIVE - Preview Ekspresi LCD (Tanpa Hardware)</title>
+<style>
+  * { box-sizing: border-box; font-family: Arial, sans-serif; }
+  body { margin: 0; padding: 20px; background: #181c23; color: #e8ecf2; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; max-width: 1024px; }
+  button { border: 0; border-radius: 10px; padding: 10px 16px; font-size: 14px; font-weight: bold; cursor: pointer; color: #fff; background: #2c3442; transition: transform .1s, opacity .15s; }
+  button:hover { opacity: .9; }
+  button:active { transform: scale(.97); }
+  button.active { outline: 3px solid #fff; }
+  .b-happy { background: #1ea03c; }
+  .b-neutral { background: #6c757d; }
+  .b-thirsty { background: #1e82e6; }
+  .b-critical { background: #dc2832; }
+  .b-react { background: #d97706; }
+  .b-talk { background: #0d9488; }
+  .screen-wrap { border-radius: 14px; overflow: hidden; box-shadow: 0 18px 48px rgba(0,0,0,.55); border: 4px solid #2f3747; max-width: 100%; }
+  canvas { display: block; width: 100%; max-width: 1024px; height: auto; cursor: pointer; }
+  .sensor-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; width: 100%; max-width: 1024px; background: #232934; padding: 14px; border-radius: 12px; border: 1px solid #353e4e; }
+  .sensor-item { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  .sensor-item label { color: #b8c2d1; font-weight: bold; display: flex; justify-content: space-between; }
+  .sensor-item input { width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid #414b5f; background: #181c23; color: #fff; font-size: 14px; font-weight: bold; }
+  .sensor-item.alert input { border-color: #dc3545; background: #311b20; color: #ff8b94; }
+  .hint { font-size: 13px; color: #9aa5b5; }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <button class="b-happy active" onclick="setMood('happy', this)">😊 Normal (happy)</button>
+    <button class="b-neutral" onclick="setMood('neutral', this)">😐 Menunggu (neutral)</button>
+    <button class="b-thirsty" onclick="setMood('thirsty', this)">😢 Menyimpang (thirsty)</button>
+    <button class="b-critical" onclick="setMood('critical', this)">😠 Kritis (critical)</button>
+    <button class="b-react" onclick="face.react('pet')">👋 Usap Kepala (pet)</button>
+    <button class="b-react" onclick="face.react('poke')">👆 Colek Wajah (poke)</button>
+    <button class="b-talk" id="btnTalk" onclick="toggleTalk()">🗣️ Bicara: OFF</button>
+  </div>
+
+  <div class="sensor-panel" id="sensorPanel">
+    <div class="sensor-item" id="wrap-t"><label>Suhu (°C) <span>20–32</span></label><input id="in-t" type="number" step="0.5" value="26.5" oninput="onSensorEdit()"></div>
+    <div class="sensor-item" id="wrap-h"><label>Hum (%) <span>≥60</span></label><input id="in-h" type="number" step="1" value="68" oninput="onSensorEdit()"></div>
+    <div class="sensor-item" id="wrap-sm"><label>Tanah (%) <span>≥60</span></label><input id="in-sm" type="number" step="1" value="65" oninput="onSensorEdit()"></div>
+    <div class="sensor-item" id="wrap-ph"><label>pH Tnh <span>5.5–7.5</span></label><input id="in-ph" type="number" step="0.1" value="6.5" oninput="onSensorEdit()"></div>
+    <div class="sensor-item" id="wrap-wph"><label>pH Air <span>5.5–8.0</span></label><input id="in-wph" type="number" step="0.1" value="7.0" oninput="onSensorEdit()"></div>
+    <div class="sensor-item" id="wrap-ldr"><label>LDR <span>0–1023</span></label><input id="in-ldr" type="number" step="10" value="740" oninput="onSensorEdit()"></div>
+  </div>
+
+  <div class="screen-wrap">
+    <canvas id="lcd" width="1024" height="600"></canvas>
+  </div>
+  <div class="hint">Klik bagian atas layar (y &lt; 220) untuk "pet", klik tengah (220..420) untuk "poke".</div>
+
+<script>
+const WIDTH = 1024, HEIGHT = 600;
+const MOOD_COLORS = {
+  happy:    { eye: [30, 180, 80],  status: 'Sesuai Batas Normal (Optimal)',    statusColor: 'rgb(30,160,60)' },
+  neutral:  { eye: [120, 130, 145], status: 'Menunggu Data Sensor ESP32...',   statusColor: 'rgb(140,148,160)' },
+  thirsty:  { eye: [30, 130, 230], status: 'Menyimpang (Ditangani Otomatis)',  statusColor: 'rgb(30,120,210)' },
+  critical: { eye: [220, 40, 50],  status: 'Kritis (Butuh Tindakan Manusia)',  statusColor: 'rgb(200,30,30)' },
+};
+
+const SAMPLE_SENSORS = {
+  happy:    ['Suhu: 26.4°C', 'Hum: 68%', 'Tanah: 62%', 'pH Tnh: 6.5', 'pH Air: 6.8', 'LDR: 740'],
+  neutral:  ['Suhu: 0.0°C',  'Hum: 0%',  'Tanah: 0%',  'pH Tnh: 0.0', 'pH Air: 7.0', 'LDR: 0'],
+  thirsty:  ['Suhu: 33.8°C', 'Hum: 42%', 'Tanah: 31%', 'pH Tnh: 6.2', 'pH Air: 7.1', 'LDR: 890'],
+  critical: ['Suhu: 37.5°C', 'Hum: 30%', 'Tanah: 15%', 'pH Tnh: 4.8', 'pH Air: 8.4', 'LDR: 950'],
+};
+
+class SmoothVal {
+  constructor(v) { this.current = this.target = v; }
+  update(speed = 0.15) {
+    this.current += (this.target - this.current) * speed;
+    return this.current;
+  }
+}
+
+class AnimatedFace {
+  constructor(cx, cy) {
+    this.cx = cx; this.cy = cy;
+    this.mood = this.targetMood = 'happy';
+    this.eyeW = new SmoothVal(95); this.eyeH = new SmoothVal(120);
+    this.eyeSpacing = new SmoothVal(130); this.eyeRoundness = new SmoothVal(40);
+    this.eyebrowAngle = new SmoothVal(0); this.eyebrowOffsetY = new SmoothVal(0);
+    this.mouthCurve = new SmoothVal(1.0); this.mouthOpen = new SmoothVal(0.0);
+    this.blushAlpha = new SmoothVal(180);
+    const c = MOOD_COLORS.happy.eye;
+    this.colorR = new SmoothVal(c[0]); this.colorG = new SmoothVal(c[1]); this.colorB = new SmoothVal(c[2]);
+    this.gazeX = new SmoothVal(0); this.gazeY = new SmoothVal(0);
+    this.nextGazeTime = performance.now() + 2000;
+    this.blinkVal = 1.0; this.isBlinking = false; this.blinkTimer = 0.0;
+    this.nextBlinkTime = performance.now() + 3000;
+    this.breathPhase = 0.0;
+    this.reactionTimer = 0.0; this.isReacting = false;
+    this.isTalking = false; this.talkPhase = 0.0; this.talkStrength = 0.0;
+    this.applyMoodTargets('happy');
+  }
+
+  applyMoodTargets(mood) {
+    const cfg = MOOD_COLORS[mood];
+    if (!cfg) return;
+    [this.colorR.target, this.colorG.target, this.colorB.target] = cfg.eye;
+    if (mood === 'happy') {
+      this.eyeW.target = 100; this.eyeH.target = 120; this.eyeRoundness.target = 45;
+      this.eyebrowAngle.target = 5; this.eyebrowOffsetY.target = 0;
+      this.mouthCurve.target = 1.0; this.mouthOpen.target = 0.2; this.blushAlpha.target = 200;
+    } else if (mood === 'neutral') {
+      this.eyeW.target = 90; this.eyeH.target = 110; this.eyeRoundness.target = 35;
+      this.eyebrowAngle.target = 0; this.eyebrowOffsetY.target = 0;
+      this.mouthCurve.target = 0.1; this.mouthOpen.target = 0.0; this.blushAlpha.target = 60;
+    } else if (mood === 'thirsty') {
+      this.eyeW.target = 95; this.eyeH.target = 85; this.eyeRoundness.target = 25;
+      this.eyebrowAngle.target = -12; this.eyebrowOffsetY.target = 6;
+      this.mouthCurve.target = -0.5; this.mouthOpen.target = 0.1; this.blushAlpha.target = 20;
+    } else if (mood === 'critical') {
+      this.eyeW.target = 105; this.eyeH.target = 70; this.eyeRoundness.target = 20;
+      this.eyebrowAngle.target = 22; this.eyebrowOffsetY.target = 14;
+      this.mouthCurve.target = -0.9; this.mouthOpen.target = 0.3; this.blushAlpha.target = 0;
+    }
+  }
+
+  setMood(mood) {
+    this.targetMood = mood;
+    if (!this.isReacting) {
+      this.mood = mood;
+      this.applyMoodTargets(mood);
+    }
+  }
+
+  react(rType = 'pet') {
+    this.isReacting = true; this.reactionTimer = 1.8;
+    if (rType === 'pet') {
+      this.eyeH.target = 45; this.eyeRoundness.target = 15; this.eyebrowAngle.target = 8;
+      this.mouthCurve.target = 1.2; this.blushAlpha.target = 240; this.gazeY.target = -10;
+      [this.colorR.target, this.colorG.target, this.colorB.target] = MOOD_COLORS.happy.eye;
+    } else {
+      this.eyeW.target = 125; this.eyeH.target = 125; this.eyeRoundness.target = 60;
+      this.eyebrowAngle.target = -15; this.mouthOpen.target = 0.75; this.mouthCurve.target = 0.0;
+      this.blinkVal = 1.0;
+    }
+  }
+
+  update(dt) {
+    const now = performance.now();
+    if (this.isReacting) {
+      this.reactionTimer -= dt;
+      if (this.reactionTimer <= 0) {
+        this.isReacting = false;
+        this.mood = this.targetMood;
+        this.applyMoodTargets(this.mood);
+      }
+    }
+    for (const v of [this.eyeW, this.eyeH, this.eyeSpacing, this.eyeRoundness,
+                     this.eyebrowAngle, this.eyebrowOffsetY, this.mouthCurve,
+                     this.mouthOpen, this.blushAlpha, this.colorR, this.colorG,
+                     this.colorB, this.gazeX, this.gazeY]) {
+      v.update();
+    }
+    this.breathPhase += dt * 2.2;
+    const bobY = Math.sin(this.breathPhase) * 5.0;
+    if (!this.isReacting && now > this.nextGazeTime) {
+      const gxOpts = [-22, -10, 0, 0, 10, 22], gyOpts = [-10, 0, 0, 8];
+      this.gazeX.target = gxOpts[Math.floor(Math.random() * gxOpts.length)];
+      this.gazeY.target = gyOpts[Math.floor(Math.random() * gyOpts.length)];
+      this.nextGazeTime = now + 1800 + Math.random() * 2200;
+    }
+    if (!this.isBlinking && now > this.nextBlinkTime) {
+      this.isBlinking = true; this.blinkTimer = 0.0;
+    }
+    if (this.isBlinking) {
+      this.blinkTimer += dt * 10.0;
+      if (this.blinkTimer < Math.PI) {
+        this.blinkVal = Math.max(0.05, 1.0 - Math.sin(this.blinkTimer));
+      } else {
+        this.blinkVal = 1.0; this.isBlinking = false;
+        this.nextBlinkTime = now + 2500 + Math.random() * 3000;
+      }
+    }
+    if (this.isTalking) {
+      this.talkPhase += dt * 15.0;
+      this.talkStrength = (Math.sin(this.talkPhase) + 1.0) / 2.0;
+    } else {
+      this.talkStrength = 0.0;
+    }
+    return bobY;
+  }
+
+  draw(ctx, bobY) {
+    const r = Math.round(this.colorR.current), g = Math.round(this.colorG.current), b = Math.round(this.colorB.current);
+    const eyeCol = `rgb(${r},${g},${b})`;
+    const glowCol = `rgb(${Math.max(0, r>>2)},${Math.max(0, g>>2)},${Math.max(0, b>>2)})`;
+    const shakeX = (this.mood === 'critical' && !this.isReacting) ? (Math.floor(Math.random() * 3) - 1) : 0;
+    const baseY = this.cy + bobY;
+    const spacing = this.eyeSpacing.current, gx = this.gazeX.current, gy = this.gazeY.current;
+    const curH = Math.max(4.0, this.eyeH.current * this.blinkVal);
+    const curW = this.eyeW.current;
+    const rad = Math.min(this.eyeRoundness.current, curH / 2, curW / 2);
+
+    for (const side of [-1, 1]) {
+      const ex = this.cx + side * spacing + gx + shakeX;
+      const ey = baseY - 20 + gy;
+      ctx.fillStyle = glowCol;
+      roundRect(ctx, ex - curW/2 - 6, ey - curH/2 - 6, curW + 12, curH + 12, rad + 4);
+      ctx.fill();
+      ctx.fillStyle = eyeCol;
+      roundRect(ctx, ex - curW/2, ey - curH/2, curW, curH, rad);
+      ctx.fill();
+      if (this.blinkVal > 0.4) {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(ex - side * 15, ey - curH * 0.2, Math.max(2, curW * 0.15), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const angle = (this.eyebrowAngle.current * side) * Math.PI / 180;
+      const browY = ey - curH / 2 - 22 + this.eyebrowOffsetY.current;
+      const halfLen = curW * 0.55;
+      const dx = Math.cos(angle) * halfLen, dy = Math.sin(angle) * halfLen;
+      ctx.strokeStyle = eyeCol;
+      ctx.lineWidth = 8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ex - dx, browY - dy);
+      ctx.lineTo(ex + dx, browY + dy);
+      ctx.stroke();
+    }
+
+    const blushA = this.blushAlpha.current;
+    if (blushA > 10) {
+      ctx.fillStyle = `rgba(255, 105, 135, ${blushA / 255})`;
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.ellipse(this.cx + side * (spacing + 35) + shakeX, baseY + 40, 35, 15, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    const mouthY = baseY + 55, mw = 70;
+    const effOpen = Math.max(this.mouthOpen.current, this.talkStrength * 0.6);
+    const ctrlY = mouthY + this.mouthCurve.current * 28 + effOpen * 35;
+    ctx.strokeStyle = eyeCol;
+    ctx.lineWidth = 8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(this.cx - mw/2 + shakeX, mouthY);
+    ctx.quadraticCurveTo(this.cx + shakeX, ctrlY, this.cx + mw/2 + shakeX, mouthY);
+    ctx.stroke();
+  }
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+}
+
+const canvas = document.getElementById('lcd');
+const ctx = canvas.getContext('2d');
+const face = new AnimatedFace(512, 250);
+const HB = { x: 40, y: 32, w: 52, h: 44 };
+const DD_X = HB.x - 2, DD_Y = HB.y + HB.h + 6;
+let currentMood = 'happy';
+let hasSensorData = true;
+let menuOpen = false;
+let showManualModal = false;
+let showMaskingModal = false;
+let showLogModal = false;
+let maskingEnabled = false;
+let maskedMood = 'happy';
+let masterAuto = true;
+let micMuted = false;
+let talkState = 'standby'; // 'standby' | 'listening' | 'talking'
+let talkSimTimer = null;
+let actuators = { wp: false, mp: false, fv: false, drain: false };
+
+const PRESET_VALUES = {
+  happy:    { t: 26.5, h: 68, sm: 65, ph: 6.5, wph: 7.0, ldr: 740 },
+  neutral:  { t: 0.0,  h: 0,  sm: 0,  ph: 0.0, wph: 7.0, ldr: 0 },
+  thirsty:  { t: 28.0, h: 65, sm: 45, ph: 4.8, wph: 7.0, ldr: 820 },
+  critical: { t: 35.0, h: 48, sm: 35, ph: 4.5, wph: 4.9, ldr: 950 },
+};
+
+function readSensorInputs() {
+  return {
+    t: parseFloat(document.getElementById('in-t').value) || 0,
+    h: parseFloat(document.getElementById('in-h').value) || 0,
+    sm: parseFloat(document.getElementById('in-sm').value) || 0,
+    ph: parseFloat(document.getElementById('in-ph').value) || 0,
+    wph: parseFloat(document.getElementById('in-wph').value) || 0,
+    ldr: parseFloat(document.getElementById('in-ldr').value) || 0,
+  };
+}
+
+function evaluateSensors(s) {
+  if (!hasSensorData) {
+    return { mood: 'neutral', alerts: [false, false, false, false, false, false] };
+  }
+  const smLow = s.sm < 60;
+  const humLow = s.h < 60;
+  const mood = (smLow && humLow) ? 'critical' : (smLow || humLow) ? 'thirsty' : 'happy';
+  const alerts = [
+    false,
+    humLow,
+    smLow,
+    false,
+    false,
+    false,
+  ];
+  return { mood, alerts };
+}
+
+function syncInputAlertStyles(alerts) {
+  ['t', 'h', 'sm', 'ph', 'wph', 'ldr'].forEach((k, i) => {
+    document.getElementById('wrap-' + k).classList.toggle('alert', alerts[i]);
+  });
+}
+
+function onSensorEdit() {
+  hasSensorData = true;
+  const evalRes = evaluateSensors(readSensorInputs());
+  currentMood = evalRes.mood;
+  syncInputAlertStyles(evalRes.alerts);
+  document.querySelectorAll('.toolbar button').forEach(b => b.classList.remove('active'));
+}
+
+function inRect(x, y, rx, ry, rw, rh) {
+  return x >= rx && x <= rx + rw && y >= ry && y <= ry + rh;
+}
+
+function setMood(m, btn) {
+  hasSensorData = (m !== 'neutral');
+  const p = PRESET_VALUES[m] || PRESET_VALUES.happy;
+  ['t', 'h', 'sm', 'ph', 'wph', 'ldr'].forEach(k => { document.getElementById('in-' + k).value = p[k]; });
+  const evalRes = evaluateSensors(p);
+  currentMood = m;
+  syncInputAlertStyles(evalRes.alerts);
+  if (maskingEnabled) maskedMood = m;
+  face.setMood(m);
+  document.querySelectorAll('.toolbar button').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+}
+
+function toggleTalk() {
+  face.isTalking = !face.isTalking;
+  document.getElementById('btnTalk').textContent = `🗣️ Bicara: ${face.isTalking ? 'ON' : 'OFF'}`;
+}
+
+canvas.addEventListener('click', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const x = (e.clientX - rect.left) * (WIDTH / rect.width);
+  const y = (e.clientY - rect.top) * (HEIGHT / rect.height);
+
+  if (showMaskingModal) {
+    if (inRect(x, y, 242, 165, 540, 52)) maskingEnabled = !maskingEnabled;
+    else if (inRect(x, y, 242, 245, 168, 65)) { maskedMood = 'happy'; maskingEnabled = true; }
+    else if (inRect(x, y, 428, 245, 168, 65)) { maskedMood = 'thirsty'; maskingEnabled = true; }
+    else if (inRect(x, y, 614, 245, 168, 65)) { maskedMood = 'critical'; maskingEnabled = true; }
+    else if (inRect(x, y, 412, 395, 200, 48) || !inRect(x, y, 202, 90, 620, 390)) showMaskingModal = false;
+    return;
+  }
+
+  if (showLogModal) {
+    if (inRect(x, y, 422, 510, 180, 45) || inRect(x, y, 875, 45, 45, 40) || !inRect(x, y, 80, 35, 864, 530)) {
+      showLogModal = false;
+    }
+    return;
+  }
+
+  if (showManualModal) {
+    if (inRect(x, y, 232, 155, 260, 72)) actuators.wp = !actuators.wp;
+    else if (inRect(x, y, 532, 155, 260, 72)) actuators.mp = !actuators.mp;
+    else if (inRect(x, y, 232, 245, 260, 72)) actuators.fv = !actuators.fv;
+    else if (inRect(x, y, 532, 245, 260, 72)) actuators.drain = !actuators.drain;
+    else if (inRect(x, y, 412, 415, 200, 46) || !inRect(x, y, 192, 95, 640, 385)) showManualModal = false;
+    return;
+  }
+
+  if (menuOpen) {
+    const iy = (idx) => DD_Y + 3 + idx * 50;
+    if (inRect(x, y, DD_X + 2, iy(0), 236, 46)) { menuOpen = false; showManualModal = true; }
+    else if (inRect(x, y, DD_X + 2, iy(1), 236, 46)) { menuOpen = false; showMaskingModal = true; }
+    else if (inRect(x, y, DD_X + 2, iy(2), 236, 46)) { masterAuto = !masterAuto; }
+    else if (inRect(x, y, DD_X + 2, iy(3), 236, 46)) { micMuted = !micMuted; }
+    else if (inRect(x, y, DD_X + 2, iy(4), 236, 46)) { menuOpen = false; showLogModal = true; }
+    else if (inRect(x, y, DD_X + 2, iy(5), 236, 46)) { menuOpen = false; alert('Preview mode: Logout tidak menutup tab.'); }
+    else menuOpen = false;
+    return;
+  }
+
+  if (inRect(x, y, HB.x, HB.y, HB.w, HB.h)) { menuOpen = true; return; }
+  if (inRect(x, y, WIDTH - 205, 540, 185, 44)) {
+    if (micMuted || talkState !== 'standby') return;
+    talkState = 'talking';
+    face.isTalking = true;
+    clearTimeout(talkSimTimer);
+    talkSimTimer = setTimeout(() => {
+      talkState = 'listening';
+      face.isTalking = false;
+      talkSimTimer = setTimeout(() => {
+        talkState = 'talking';
+        face.isTalking = true;
+        talkSimTimer = setTimeout(() => {
+          talkState = 'standby';
+          face.isTalking = false;
+        }, 1600);
+      }, 2000);
+    }, 900);
+    return;
+  }
+  if (y < 220) face.react('pet');
+  else if (y < 420) face.react('poke');
+});
+
+function drawBtn(x, y, w, h, text, bCol, aCol, active, icon) {
+  ctx.fillStyle = active ? aCol : bCol;
+  roundRect(ctx, x, y, w, h, 14); ctx.fill();
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 18px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(active ? `${icon} MATIKAN` : text, x + w / 2, y + h / 2);
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  const activeMood = maskingEnabled ? maskedMood : currentMood;
+  face.setMood(activeMood);
+  const bobY = face.update(dt);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+  face.draw(ctx, bobY);
+
+  // Hamburger & ONLINE pill (match LCD layout)
+  ctx.fillStyle = 'rgb(240,242,245)';
+  roundRect(ctx, HB.x, HB.y, HB.w, HB.h, 8); ctx.fill();
+  ctx.strokeStyle = 'rgb(60,65,75)'; ctx.lineWidth = 3;
+  [HB.y + 11, HB.y + 21, HB.y + 31].forEach(ly => {
+    ctx.beginPath(); ctx.moveTo(HB.x + 12, ly); ctx.lineTo(HB.x + 40, ly); ctx.stroke();
+  });
+
+  ctx.fillStyle = 'rgb(240,242,245)';
+  roundRect(ctx, WIDTH - 150, 16, 130, 36, 18); ctx.fill();
+  ctx.strokeStyle = 'rgb(215,220,228)'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.fillStyle = 'rgb(30,180,80)';
+  ctx.beginPath(); ctx.arc(WIDTH - 130, 34, 6, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgb(50,55,65)'; ctx.font = '15px Arial'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('PREVIEW', WIDTH - 116, 35);
+
+  // Status text
+  const cfg = MOOD_COLORS[activeMood];
+  ctx.fillStyle = cfg.statusColor;
+  ctx.font = 'bold 22px Arial';
+  ctx.textAlign = 'center';
+  ctx.fillText((maskingEnabled ? '[MASKING] ' : '') + cfg.status, WIDTH / 2, 425);
+
+  // Sensor bar
+  const sVals = readSensorInputs();
+  const sEval = evaluateSensors(sVals);
+  ctx.fillStyle = 'rgb(242,244,247)';
+  roundRect(ctx, 50, 456, 924, 72, 12); ctx.fill();
+  const txts = [
+    `Suhu: ${sVals.t.toFixed(1)}°C`,
+    `Hum: ${sVals.h.toFixed(0)}%`,
+    `Tanah: ${sVals.sm.toFixed(0)}%`,
+    `pH Tnh: ${sVals.ph.toFixed(1)}`,
+    `pH Air: ${sVals.wph.toFixed(1)}`,
+    `LDR: ${sVals.ldr.toFixed(0)}`,
+  ];
+  ctx.font = 'bold 20px Arial'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  txts.forEach((t, i) => {
+    if (sEval.alerts[i]) {
+      ctx.fillStyle = 'rgb(255,232,234)';
+      roundRect(ctx, 60 + i * 150, 468, 142, 48, 8); ctx.fill();
+      ctx.strokeStyle = 'rgb(220,60,70)'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = 'rgb(210,35,45)';
+    } else {
+      ctx.fillStyle = 'rgb(40,40,40)';
+    }
+    ctx.fillText(t, 68 + i * 150, 492);
+  });
+
+  // Push-to-Talk Button (bottom-right)
+  let tCol = 'rgb(30,136,229)', tLbl = '🎤 Bicara';
+  if (micMuted) { tCol = 'rgb(140,148,160)'; tLbl = '🎤 Mic Mati'; }
+  else if (talkState === 'listening') { tCol = 'rgb(30,180,80)'; tLbl = '🎤 Mendengarkan...'; }
+  else if (talkState === 'talking' || face.isTalking) { tCol = 'rgb(230,120,20)'; tLbl = '🔊 Menjawab...'; }
+  ctx.fillStyle = tCol;
+  roundRect(ctx, WIDTH - 205, 540, 185, 44, 12); ctx.fill();
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 18px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(tLbl, WIDTH - 205 + 185 / 2, 540 + 22);
+
+  // Dropdown Menu (6 items)
+  if (menuOpen) {
+    ctx.fillStyle = '#ffffff';
+    roundRect(ctx, DD_X, DD_Y, 240, 304, 10); ctx.fill();
+    ctx.strokeStyle = 'rgb(180,185,195)'; ctx.lineWidth = 2; ctx.stroke();
+    const items = [
+      { y: DD_Y + 3,   bg: 'rgb(245,248,255)', col: 'rgb(30,100,210)', txt: '💧 Siram Manual' },
+      { y: DD_Y + 53,  bg: 'rgb(254,250,240)', col: 'rgb(210,110,25)', txt: '🎭 Masking Ekspresi' },
+      { y: DD_Y + 103, bg: masterAuto ? 'rgb(245,252,245)' : 'rgb(255,245,245)', col: masterAuto ? 'rgb(30,160,60)' : 'rgb(220,40,50)', txt: `⚙️ Master: ${masterAuto ? 'AUTO' : 'MANUAL'}` },
+      { y: DD_Y + 153, bg: micMuted ? 'rgb(255,245,245)' : 'rgb(245,252,245)', col: micMuted ? 'rgb(220,40,50)' : 'rgb(30,160,60)', txt: `🎙️ Mic AI: ${micMuted ? 'MATI' : 'AKTIF'}` },
+      { y: DD_Y + 203, bg: 'rgb(245,252,248)', col: 'rgb(25,135,84)', txt: '📋 Log Asisten AI' },
+      { y: DD_Y + 253, bg: 'rgb(255,246,246)', col: 'rgb(210,40,50)', txt: '🚪 Logout' },
+    ];
+    items.forEach((it, idx) => {
+      ctx.fillStyle = it.bg;
+      roundRect(ctx, DD_X + 2, it.y, 236, 46, 8); ctx.fill();
+      ctx.fillStyle = it.col; ctx.font = 'bold 17px Arial'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(it.txt, DD_X + 16, it.y + 23);
+      if (idx < 5) {
+        ctx.strokeStyle = 'rgb(220,225,230)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(DD_X + 7, it.y + 47); ctx.lineTo(DD_X + 232, it.y + 47); ctx.stroke();
+      }
+    });
+  }
+
+  // Modal Siram Manual
+  if (showManualModal) {
+    ctx.fillStyle = 'rgba(0,0,0,0.49)'; ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.fillStyle = '#ffffff'; roundRect(ctx, 192, 95, 640, 385, 18); ctx.fill();
+    ctx.fillStyle = 'rgb(35,40,50)'; ctx.font = 'bold 22px Arial'; ctx.textAlign = 'left';
+    ctx.fillText('Kontrol Manual Aktuator', 232, 125);
+    drawBtn(232, 155, 260, 72, 'Siram Air (Pompa)', 'rgb(25,118,210)', 'rgb(220,50,50)', actuators.wp, '💧');
+    drawBtn(532, 155, 260, 72, 'Semprot Mist', 'rgb(0,137,123)', 'rgb(220,50,50)', actuators.mp, '🌫️');
+    drawBtn(232, 245, 260, 72, 'Solenoid Isi Air', 'rgb(30,136,229)', 'rgb(220,50,50)', actuators.fv, '🚰');
+    drawBtn(532, 245, 260, 72, 'Drainase (ON/OFF)', 'rgb(46,125,50)', 'rgb(220,50,50)', actuators.drain, '🔄');
+    ctx.fillStyle = 'rgb(100,105,115)'; ctx.font = '15px Arial'; ctx.textAlign = 'center';
+    ctx.fillText(`Status Drainase ESP2: ${actuators.drain ? 'OPEN' : 'CLOSED'} (PREVIEW)`, WIDTH / 2, 360);
+    ctx.fillStyle = 'rgb(235,238,242)'; roundRect(ctx, 412, 415, 200, 46, 10); ctx.fill();
+    ctx.fillStyle = 'rgb(60,65,75)'; ctx.font = 'bold 18px Arial'; ctx.fillText('Tutup', 512, 438);
+  }
+
+  // Modal Masking Ekspresi
+  if (showMaskingModal) {
+    ctx.fillStyle = 'rgba(0,0,0,0.49)'; ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.fillStyle = '#ffffff'; roundRect(ctx, 202, 90, 620, 390, 18); ctx.fill();
+    ctx.strokeStyle = 'rgb(200,205,215)'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = 'rgb(35,40,50)'; ctx.font = 'bold 22px Arial'; ctx.textAlign = 'left';
+    ctx.fillText('🎭 Masking Ekspresi Wajah', 237, 122);
+    ctx.fillStyle = 'rgb(100,105,115)'; ctx.font = '15px Arial';
+    ctx.fillText('Ubah ekspresi secara manual di luar pembacaan data sensor:', 237, 150);
+    ctx.fillStyle = maskingEnabled ? 'rgb(40,167,69)' : 'rgb(108,117,125)';
+    roundRect(ctx, 242, 165, 540, 52, 12); ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 18px Arial'; ctx.textAlign = 'center';
+    ctx.fillText(maskingEnabled ? 'STATUS: AKTIF (Tekan untuk Matikan)' : 'STATUS: NONAKTIF (Ikut Sensor)', 512, 191);
+    const moods = [
+      { x: 242, k: 'happy', l: '😊 Normal', c: 'rgb(40,167,69)' },
+      { x: 428, k: 'thirsty', l: '😢 Menyimpang', c: 'rgb(30,130,230)' },
+      { x: 614, k: 'critical', l: '😠 Kritis', c: 'rgb(220,53,69)' },
+    ];
+    moods.forEach(m => {
+      const sel = maskingEnabled && maskedMood === m.k;
+      ctx.fillStyle = sel ? m.c : 'rgb(245,247,250)';
+      roundRect(ctx, m.x, 245, 168, 65, 10); ctx.fill();
+      ctx.strokeStyle = sel ? m.c : 'rgb(200,205,215)'; ctx.lineWidth = sel ? 3 : 1; ctx.stroke();
+      ctx.fillStyle = sel ? '#ffffff' : 'rgb(45,50,60)'; ctx.font = 'bold 18px Arial';
+      ctx.fillText(m.l, m.x + 84, 277);
+    });
+    ctx.fillStyle = 'rgb(235,238,242)'; roundRect(ctx, 412, 395, 200, 48, 10); ctx.fill();
+    ctx.fillStyle = 'rgb(45,50,60)'; ctx.fillText('Simpan & Tutup', 512, 419);
+  }
+
+  // Modal Log
+  if (showLogModal) {
+    ctx.fillStyle = 'rgba(0,0,0,0.49)'; ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.fillStyle = 'rgb(24,28,35)'; roundRect(ctx, 80, 35, 864, 530, 16); ctx.fill();
+    ctx.strokeStyle = 'rgb(50,60,75)'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = 'rgb(240,245,250)'; ctx.font = 'bold 20px Arial'; ctx.textAlign = 'left';
+    ctx.fillText('Aktivitas & Log Asisten AI (Preview)', 135, 65);
+    ctx.fillStyle = 'rgb(45,52,65)'; roundRect(ctx, 875, 45, 45, 40, 8); ctx.fill();
+    ctx.fillStyle = 'rgb(200,210,220)'; ctx.font = 'bold 18px Arial'; ctx.textAlign = 'center';
+    ctx.fillText('✕', 897, 65);
+    ctx.fillStyle = 'rgb(110,235,140)'; ctx.font = '15px Consolas'; ctx.textAlign = 'left';
+    ctx.fillText('[User] cek kondisi tanaman', 105, 115);
+    ctx.fillStyle = 'rgb(255,215,100)';
+    ctx.fillText('[AI] Suhu 26.4C, kelembaban tanah 62%, kondisi normal.', 105, 145);
+    ctx.fillStyle = 'rgb(45,55,72)'; roundRect(ctx, 422, 510, 180, 45, 10); ctx.fill();
+    ctx.fillStyle = 'rgb(240,245,250)'; ctx.font = 'bold 18px Arial'; ctx.textAlign = 'center';
+    ctx.fillText('Tutup Log', 512, 532);
+  }
+
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

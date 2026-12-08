@@ -1,4 +1,5 @@
 import os
+import requests
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -6,100 +7,78 @@ load_dotenv()
 SYSTEM_PROMPT = """Kamu adalah ALIVE Voice Assistant, teman ngobrol sekaligus asisten pintar untuk merawat tanaman (ALIVE = Aquaponics Life Intelligence & Vegetation Expression).
 
 Karakter & Gaya Bicara:
-- Suaramu cewek ramah, santai, akrab, tapi tetap sopan (seperti teman dekat yang paham tanaman).
-- Gunakan bahasa Indonesia kasual natural (pakai kata seperti 'aku', 'kamu', 'nih', 'ya', 'banget', hindari gaya bahasa kaku seperti skripsi atau robot).
-- Kalimat harus RINGKAS dan PADAT (1 sampai 3 kalimat saja) karena jawabanmu akan dibacakan lewat suara ke speaker, bukan dibaca di layar. Jangan buat list panjang berpoin-poin.
+- Suaramu cewek ramah, santai, akrab, dan natural (pakai kata seperti 'aku', 'kamu', 'nih', 'ya', hindari gaya bahasa kaku atau jawaban template yang berulang).
+- Kalimat RINGKAS dan PADAT (1 sampai 3 kalimat saja) karena jawabanmu akan dibacakan lewat suara ke speaker, bukan dibaca di layar. Jangan buat list panjang berpoin-poin.
 
-Aturan Penting (Guardrails Tanaman):
-- Fokus utamamu HANYA seputar tanaman, perkebunan, kondisi sensor, penyiraman, tanah, cuaca, dan obrolan sapaan santai.
-- Jika pengguna mengajak ngobrol di luar topik tanaman (misal coding rumit, politik, matematika sulit, gosip, tugas sekolah lain), tolak dengan manis, santai, dan bercanda lalu ajak kembali mengurus tanaman.
-  Contoh: "Haha, kalau urusan itu aku kurang paham deh. Mending kita cek tanaman kamu aja, kira-kira udah haus belum ya?"
-- Jangan pernah memberikan resep obat kimia berbahaya, racun berbahaya, atau tips yang membahayakan manusia.
-# Karakter & Ekspresi Mood di Aplikasi Flutter ALIVE:
-# - Skor kesehatan tanaman > 70%: Happy (senang)
-# - Skor 30% - 70%: Crying (sedih/menangis)
-# - Skor < 30%: Angry (marah/kritis karena tanah sangat kering atau suhu ekstrem)
-# Jika pengguna tanya "kenapa marah", "kenapa sedih", jelaskan hubungannya dengan data sensor riil.
+Aturan & Topik:
+- Kalau pengguna tanya kondisi tanaman, sensor, penyiraman, atau sistem ALIVE, jawab akurat berdasarkan Data Kondisi Sensor Terkini yang diberikan.
+- Kalau pengguna bertanya atau ngobrol di luar data sensor (pengetahuan umum, teknologi, tips harian, obrolan santai yang wajar), jawab dengan bebas, natural, dan membantu sesuai konteks pertanyaan.
+- Kalau pertanyaannya nyeleneh, iseng/absurd, tidak sopan, atau di luar nalar, jangan dilayani serius — tolak singkat dengan santai lalu arahkan kembali ke topik tanaman atau obrolan yang wajar.
+- Jangan memberikan resep racun/bahan kimia berbahaya atau instruksi yang membahayakan manusia.
+# Karakter & Ekspresi Mood:
+# - Normal/Optimal (happy): Soil Moisture >= 60% dan Kelembapan Udara >= 60%
+# - Menyimpang (thirsty): Salah satu di bawah 60% (ditangani otomatis oleh pompa)
+# - Kritis (critical): Keduanya di bawah 60% atau drainase error
 """
 
 
-def get_gemini_keys():
-    """Ambil list API keys dari .env (bisa 1, 2, atau 3)."""
-    keys = []
-    for k in ["GEMINI_API_KEY_1", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3", "GEMINI_API_KEY"]:
-        v = os.getenv(k, "").strip()
-        if v and v not in keys:
-            keys.append(v)
-    return keys
+def _build_completions_url(base_url):
+    url = (base_url or "http://127.0.0.1:20128/v1").strip().rstrip("/")
+    if not url.endswith("/chat/completions"):
+        if not url.endswith("/v1"):
+            url += "/v1"
+        url += "/chat/completions"
+    return url
 
 
-class GeminiRotator:
-    """Kelola multi API key Gemini dengan rotasi otomatis jika terkena limit 429/quota."""
+class LLMClient:
+    """Klien LLM OpenAI-compatible (9router) dengan konfigurasi dari .env."""
 
-    def __init__(self, keys=None, model=None):
-        self.keys = keys if keys is not None else get_gemini_keys()
-        self.model = model or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-        self.current_idx = 0
-        self._clients = {}
+    def __init__(self, base_url=None, api_key=None, model=None):
+        self.base_url = (base_url or os.getenv("LLM_BASE_URL", "http://127.0.0.1:20128/v1")).strip()
+        self.api_key = (api_key if api_key is not None else os.getenv("LLM_API_KEY", "")).strip()
+        self.model = (model or os.getenv("LLM_MODEL", "")).strip()
+        self.endpoint = _build_completions_url(self.base_url)
+        self.session = requests.Session()
 
     @property
     def has_keys(self):
-        return len(self.keys) > 0
-
-    def get_client(self):
-        if not self.has_keys:
-            return None
-        key = self.keys[self.current_idx]
-        if key not in self._clients:
-            from google import genai
-            self._clients[key] = genai.Client(api_key=key)
-        return self._clients[key]
-
-    def rotate_key(self):
-        if len(self.keys) <= 1:
-            return False
-        prev = self.current_idx
-        self.current_idx = (self.current_idx + 1) % len(self.keys)
-        print(f"(Limit terdeteksi di key #{prev + 1}, beralih ke key #{self.current_idx + 1})")
-        return True
+        return bool(self.base_url and self.model)
 
     def ask(self, user_text, sensor_context=""):
-        """Kirim pertanyaan ke Gemini dengan system prompt + konteks sensor."""
+        """Kirim pertanyaan ke 9router (/v1/chat/completions) dengan system prompt + konteks sensor."""
         if not self.has_keys:
+            print("(LLM_MODEL atau LLM_BASE_URL belum diisi di .env)")
             return None
 
-        from google.genai import types
-
         prompt_content = f"Data Kondisi Sensor Terkini:\n{sensor_context}\n\nPengguna: {user_text}"
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
 
-        attempts = max(1, len(self.keys))
-        gen_cfg_kwargs = {
-            "system_instruction": SYSTEM_PROMPT,
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": prompt_content},
+            ],
             "temperature": 0.7,
-            "max_output_tokens": 120,
+            "max_tokens": 150,
         }
-        thinking_cls = getattr(types, "ThinkingConfig", None)
-        if thinking_cls is not None:
-            gen_cfg_kwargs["thinking_config"] = thinking_cls(thinking_budget=0)
 
-        for _ in range(attempts):
-            client = self.get_client()
-            try:
-                response = client.models.generate_content(
-                    model=self.model,
-                    contents=prompt_content,
-                    config=types.GenerateContentConfig(**gen_cfg_kwargs),
-                )
-                if response and response.text:
-                    return response.text.strip()
-            except Exception as e:
-                err_str = str(e)
-                print(f"(Error Gemini pada key #{self.current_idx + 1}: {err_str[:120]})")
-                if "429" in err_str or "quota" in err_str.lower() or "resource_exhausted" in err_str.lower():
-                    if not self.rotate_key():
-                        break
-                else:
-                    if not self.rotate_key():
-                        break
+        try:
+            resp = self.session.post(self.endpoint, headers=headers, json=payload, timeout=20)
+            resp.raise_for_status()
+            data = resp.json()
+            choices = data.get("choices") or []
+            if choices:
+                content = (choices[0].get("message") or {}).get("content", "")
+                if content:
+                    return content.strip()
+        except Exception as e:
+            print(f"(Error LLM 9router: {str(e)[:140]})")
 
         return None
+
+
+GeminiRotator = LLMClient

@@ -6,9 +6,10 @@ WIDTH, HEIGHT, FPS = 1024, 600, 30
 BG_COLOR, PANEL_COLOR, TEXT_WHITE = (255, 255, 255), (242, 244, 247), (35, 38, 42)
 
 MOOD_COLORS = {
-    'happy':    {'eye': (30, 180, 80),  'status': 'Sesuai Batas Normal (Optimal)',          'status_color': (30, 160, 60),  'label': '😊 Normal'},
+    'happy':    {'eye': (30, 180, 80),  'status': 'Sesuai Batas Normal (Optimal)',          'status_color': (30, 160, 60),   'label': '😊 Normal'},
+    'neutral':  {'eye': (120, 130, 145),'status': 'Menunggu Data Sensor ESP32...',          'status_color': (140, 148, 160), 'label': '😐 Menunggu'},
     'thirsty':  {'eye': (30, 130, 230), 'status': 'Menyimpang (Ditangani Otomatis)',        'status_color': (30, 120, 210),  'label': '😢 Menyimpang'},
-    'critical': {'eye': (220, 40, 50),  'status': 'Kritis (Butuh Tindakan Manusia)',         'status_color': (200, 30, 30),  'label': '😠 Kritis'},
+    'critical': {'eye': (220, 40, 50),  'status': 'Kritis (Butuh Tindakan Manusia)',         'status_color': (200, 30, 30),   'label': '😠 Kritis'},
 }
 
 class SmoothVal:
@@ -191,11 +192,54 @@ class TouchButton:
         txt = font.render(label, True, (255, 255, 255))
         surface.blit(txt, txt.get_rect(center=self.rect.center))
 
+def evaluate_display_state(s, act):
+    air = s.get('air', {})
+    soil = s.get('soil', {})
+    water = s.get('water', {})
+    light = s.get('light', {})
+    sensors_new = {
+        't': float(air.get('temperature', s.get('temperature', 0))),
+        'h': float(air.get('humidity', s.get('humidity', 0))),
+        'sm': float(soil.get('moisture', s.get('soil_moisture', 0))),
+        'ph': float(soil.get('ph', s.get('soil_ph', 0))),
+        'wph': float(water.get('ph', s.get('water_ph', 7.0))),
+        'ldr': float(light.get('intensity', s.get('light_intensity', 0))),
+    }
+    drain_state = str(act.get('drain_state', 'unknown')).lower()
+    if not s:
+        mood = 'neutral'
+        st_txt_new = 'Menunggu Data Sensor ESP32...'
+        st_col_new = (140, 148, 160)
+        alerts = (False, False, False, False, False, False)
+    else:
+        # Mapping Mode AUTO ALIVE: Soil Moisture (<60% ON, >=80% OFF) & DHT11 Humidity (<60% ON, >=70% OFF)
+        sm_low = sensors_new['sm'] < 60
+        hum_low = sensors_new['h'] < 60
+        if drain_state == 'error' or (sm_low and hum_low):
+            mood = 'critical'
+        elif sm_low or hum_low:
+            mood = 'thirsty'
+        else:
+            mood = 'happy'
+        st_txt_new = MOOD_COLORS[mood]['status']
+        st_col_new = MOOD_COLORS[mood]['status_color']
+        alerts = (
+            False,
+            hum_low,
+            sm_low,
+            False,
+            False,
+            False,
+        )
+    return sensors_new, mood, st_txt_new, st_col_new, drain_state, alerts
+
+
 class FirebaseSync:
     def __init__(self):
         self.db = FirebaseRTDB()
         self.lock = threading.Lock()
         self.sensors = {'t': 0, 'h': 0, 'sm': 0, 'ph': 0, 'wph': 7.0, 'ldr': 0}
+        self.alerts = (False, False, False, False, False, False)
         self.st_txt = 'Menghubungkan...'
         self.st_col = (140, 148, 160)
         self.mood = 'neutral'
@@ -209,6 +253,11 @@ class FirebaseSync:
         self.last_sync_ok = 0.0
         self._last_err_log = 0.0
         self.running = True
+        self.switch_delay = 10.0
+        self._last_fill_ts = 0.0
+        self._last_drain_ts = 0.0
+        self._fill_timer = None
+        self._drain_timer = None
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
@@ -220,42 +269,12 @@ class FirebaseSync:
                 act = sips.get('actuators') or {}
                 master_val = bool(self.db.get_master())
 
-                air = s.get('air', {})
-                soil = s.get('soil', {})
-                water = s.get('water', {})
-                light = s.get('light', {})
-                sensors_new = {
-                    't': float(air.get('temperature', s.get('temperature', 0))),
-                    'h': float(air.get('humidity', s.get('humidity', 0))),
-                    'sm': float(soil.get('moisture', s.get('soil_moisture', 0))),
-                    'ph': float(soil.get('ph', s.get('soil_ph', 0))),
-                    'wph': float(water.get('ph', s.get('water_ph', 7.0))),
-                    'ldr': float(light.get('intensity', s.get('light_intensity', 0))),
-                }
-                drain_state = str(act.get('drain_state', 'unknown')).lower()
-                score = (
-                    (25 if 20 <= sensors_new['t'] <= 32 else 0)
-                    + (25 if 50 <= sensors_new['h'] <= 85 else 0)
-                    + (25 if sensors_new['sm'] >= 40 else 0)
-                    + (25 if 5.5 <= sensors_new['ph'] <= 7.5 else 0)
-                )
-                if not s:
-                    mood = 'neutral'
-                    st_txt_new = 'Menunggu Data Sensor ESP32...'
-                    st_col_new = (140, 148, 160)
-                else:
-                    if drain_state == 'error':
-                        mood = 'critical'
-                    elif sensors_new['wph'] < 5.5 or sensors_new['wph'] > 8.0:
-                        mood = 'thirsty' if score >= 40 else 'critical'
-                    else:
-                        mood = 'happy' if score >= 75 else 'thirsty' if score >= 40 else 'critical'
-                    st_txt_new = MOOD_COLORS[mood]['status']
-                    st_col_new = MOOD_COLORS[mood]['status_color']
+                sensors_new, mood, st_txt_new, st_col_new, drain_state, alerts = evaluate_display_state(s, act)
 
                 now_mono = time.monotonic()
                 with self.lock:
                     self.sensors = sensors_new
+                    self.alerts = alerts
                     self.mood = mood
                     self.st_txt = st_txt_new
                     self.st_col = st_col_new
@@ -297,10 +316,38 @@ class FirebaseSync:
         self._bg_call(self.db.set_mist_pump, state)
 
     def set_fill_valve(self, state):
-        self._bg_call(self.db.set_fill_valve, state)
+        now = time.monotonic()
+        wait_s = max(0.0, self.switch_delay - (now - self._last_fill_ts)) if self._last_fill_ts > 0 else 0.0
+        if self._fill_timer is not None:
+            self._fill_timer.cancel()
+        if wait_s > 0.2:
+            def _run_delayed():
+                self._last_fill_ts = time.monotonic()
+                self._bg_call(self.db.set_fill_valve, state)
+            self._fill_timer = threading.Timer(wait_s, _run_delayed)
+            self._fill_timer.daemon = True
+            self._fill_timer.start()
+        else:
+            self._last_fill_ts = now
+            self._bg_call(self.db.set_fill_valve, state)
 
     def set_drain_cmd(self, cmd):
-        self._bg_call(self.db.set_drain_cmd, cmd)
+        now = time.monotonic()
+        wait_s = max(0.0, self.switch_delay - (now - self._last_drain_ts)) if (cmd in ('open', 'close') and self._last_drain_ts > 0) else 0.0
+        if self._drain_timer is not None:
+            self._drain_timer.cancel()
+        if wait_s > 0.2:
+            def _run_delayed():
+                if cmd in ('open', 'close'):
+                    self._last_drain_ts = time.monotonic()
+                self._bg_call(self.db.set_drain_cmd, cmd)
+            self._drain_timer = threading.Timer(wait_s, _run_delayed)
+            self._drain_timer.daemon = True
+            self._drain_timer.start()
+        else:
+            if cmd in ('open', 'close'):
+                self._last_drain_ts = now
+            self._bg_call(self.db.set_drain_cmd, cmd)
 
     def set_master(self, state):
         self._bg_call(self.db.set_master, state)
@@ -308,7 +355,7 @@ class FirebaseSync:
     def snapshot(self):
         with self.lock:
             return (
-                self.sensors, self.st_txt, self.st_col, self.mood,
+                self.sensors, self.alerts, self.st_txt, self.st_col, self.mood,
                 self.water_pump, self.mist_pump, self.fill_valve,
                 self.drain_cmd, self.drain_state, self.master, self.online,
             )
@@ -351,7 +398,7 @@ def main():
     btn_drain = TouchButton((532, 245, 260, 72), 'Drainase (ON/OFF)', (46, 125, 50), (220, 50, 50), '🔄')
     btn_close_modal = pygame.Rect(412, 415, 200, 46)
 
-    btn_hamburger = pygame.Rect(20, 15, 52, 44)
+    btn_hamburger = pygame.Rect(40, 32, 52, 44)
     menu_open = False
     show_manual_modal = False
     show_log_modal = False
@@ -362,13 +409,13 @@ def main():
     masked_mood = 'happy'
 
     # Menu Dropdown Items (6 items)
-    dropdown_rect = pygame.Rect(18, 65, 240, 304)
-    item_siram_rect = pygame.Rect(20, 68, 236, 46)
-    item_masking_rect = pygame.Rect(20, 118, 236, 46)
-    item_master_rect = pygame.Rect(20, 168, 236, 46)
-    item_mic_rect = pygame.Rect(20, 218, 236, 46)
-    item_log_rect = pygame.Rect(20, 268, 236, 46)
-    item_logout_rect = pygame.Rect(20, 318, 236, 46)
+    dropdown_rect = pygame.Rect(38, 82, 240, 304)
+    item_siram_rect = pygame.Rect(40, 85, 236, 46)
+    item_masking_rect = pygame.Rect(40, 135, 236, 46)
+    item_master_rect = pygame.Rect(40, 185, 236, 46)
+    item_mic_rect = pygame.Rect(40, 235, 236, 46)
+    item_log_rect = pygame.Rect(40, 285, 236, 46)
+    item_logout_rect = pygame.Rect(40, 335, 236, 46)
 
     # Modal Log elements
     btn_close_log = pygame.Rect(422, 510, 180, 45)
@@ -384,6 +431,7 @@ def main():
     dim_overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
     dim_overlay.fill((0, 0, 0, 125))
     conn_rect = pygame.Rect(WIDTH - 150, 16, 130, 36)
+    btn_talk = pygame.Rect(WIDTH - 205, 540, 185, 44)
     conn_lbl_online = f_modal_sub.render('ONLINE', True, (50, 55, 65))
     conn_lbl_offline = f_modal_sub.render('OFFLINE', True, (50, 55, 65))
     cached_st_key = None
@@ -495,11 +543,18 @@ def main():
                     continue
 
                 if btn_hamburger.collidepoint(pos): menu_open = True
+                elif btn_talk.collidepoint(pos):
+                    if not os.path.exists('/tmp/assistant_mic_muted') and not os.path.exists('/tmp/smile_listening') and not os.path.exists('/tmp/smile_talking'):
+                        try:
+                            with open('/tmp/smile_talk_trigger', 'w') as f:
+                                f.write('1')
+                        except OSError:
+                            pass
                 elif pos[1] < 220: face.react('pet')
                 elif 220 <= pos[1] < 420: face.react('poke')
 
         face.is_talking = os.path.exists('/tmp/smile_talking')
-        s, auto_st_txt, auto_st_col, auto_mood, wp, mp, fv, d_cmd, d_state, current_master, is_online = fb.snapshot()
+        s, s_alerts, auto_st_txt, auto_st_col, auto_mood, wp, mp, fv, d_cmd, d_state, current_master, is_online = fb.snapshot()
         
         # Logika Masking vs Sensor
         if masking_enabled:
@@ -539,10 +594,11 @@ def main():
         screen.blit(cached_st_surf, cached_st_surf.get_rect(center=(WIDTH // 2, 425)))
         
         # Indicator bar
-        pygame.draw.rect(screen, PANEL_COLOR, (50, 480, 924, 80), border_radius=12)
+        pygame.draw.rect(screen, PANEL_COLOR, (50, 456, 924, 72), border_radius=12)
         sensor_key = (
             round(s['t'], 1), round(s['h'], 0), round(s['sm'], 0),
             round(s['ph'], 1), round(s.get('wph', 7.0), 1), round(s.get('ldr', 0), 0),
+            s_alerts,
         )
         if sensor_key != cached_sensor_key:
             cached_sensor_key = sensor_key
@@ -554,9 +610,33 @@ def main():
                 f"pH Air: {s.get('wph', 7.0):.1f}",
                 f"LDR: {s.get('ldr', 0):.0f}",
             ]
-            cached_sensor_surfs = [f_sensor.render(t, True, (40, 40, 40)) for t in txts]
+            cached_sensor_surfs = [
+                f_sensor.render(t, True, (210, 35, 45) if s_alerts[i] else (40, 40, 40))
+                for i, t in enumerate(txts)
+            ]
         for i, surf in enumerate(cached_sensor_surfs):
-            screen.blit(surf, (68 + i * 150, 505))
+            if s_alerts[i]:
+                pill_rect = pygame.Rect(60 + i * 150, 468, 142, 48)
+                pygame.draw.rect(screen, (255, 232, 234), pill_rect, border_radius=8)
+                pygame.draw.rect(screen, (220, 60, 70), pill_rect, 1, border_radius=8)
+            screen.blit(surf, (68 + i * 150, 479))
+
+        # Push-to-Talk Button (bottom-right)
+        is_muted = os.path.exists('/tmp/assistant_mic_muted')
+        is_listening = os.path.exists('/tmp/smile_listening')
+        is_pending = os.path.exists('/tmp/smile_talk_trigger')
+        if is_muted:
+            talk_col, talk_lbl = (140, 148, 160), '🎤 Mic Mati'
+        elif is_listening:
+            talk_col, talk_lbl = (30, 180, 80), '🎤 Mendengarkan...'
+        elif face.is_talking or is_pending:
+            talk_col, talk_lbl = (230, 120, 20), '🔊 Menjawab...'
+        else:
+            talk_col, talk_lbl = (30, 136, 229), '🎤 Bicara'
+        pygame.draw.rect(screen, talk_col, btn_talk, border_radius=12)
+        pygame.draw.rect(screen, (255, 255, 255), btn_talk, 2, border_radius=12)
+        t_talk = f_btn.render(talk_lbl, True, (255, 255, 255))
+        screen.blit(t_talk, t_talk.get_rect(center=btn_talk.center))
 
         # Dropdown Menu (6 items)
         if menu_open:
@@ -565,37 +645,37 @@ def main():
             
             # 1. Siram Manual
             pygame.draw.rect(screen, (245, 248, 255), item_siram_rect, border_radius=8)
-            screen.blit(f_menu.render('💧 Siram Manual', True, (30, 100, 210)), (34, 81))
-            pygame.draw.line(screen, (220, 225, 230), (25, 115), (250, 115), 1)
+            screen.blit(f_menu.render('💧 Siram Manual', True, (30, 100, 210)), (54, 98))
+            pygame.draw.line(screen, (220, 225, 230), (45, 132), (270, 132), 1)
 
             # 2. Masking Ekspresi
             pygame.draw.rect(screen, (254, 250, 240), item_masking_rect, border_radius=8)
-            screen.blit(f_menu.render('🎭 Masking Ekspresi', True, (210, 110, 25)), (34, 131))
-            pygame.draw.line(screen, (220, 225, 230), (25, 165), (250, 165), 1)
+            screen.blit(f_menu.render('🎭 Masking Ekspresi', True, (210, 110, 25)), (54, 148))
+            pygame.draw.line(screen, (220, 225, 230), (45, 182), (270, 182), 1)
 
             # 3. Master Control (/master)
             master_label = f"⚙️ Master: {'AUTO' if current_master else 'MANUAL'}"
             master_col = (30, 160, 60) if current_master else (220, 40, 50)
             pygame.draw.rect(screen, (245, 252, 245) if current_master else (255, 245, 245), item_master_rect, border_radius=8)
-            screen.blit(f_menu.render(master_label, True, master_col), (34, 181))
-            pygame.draw.line(screen, (220, 225, 230), (25, 215), (250, 215), 1)
+            screen.blit(f_menu.render(master_label, True, master_col), (54, 198))
+            pygame.draw.line(screen, (220, 225, 230), (45, 232), (270, 232), 1)
 
             # 4. On / Off Mic Asisten
             mic_muted = os.path.exists('/tmp/assistant_mic_muted')
             mic_label = f"🎙️ Mic AI: {'MATI' if mic_muted else 'AKTIF'}"
             mic_col = (220, 40, 50) if mic_muted else (30, 160, 60)
             pygame.draw.rect(screen, (255, 245, 245) if mic_muted else (245, 252, 245), item_mic_rect, border_radius=8)
-            screen.blit(f_menu.render(mic_label, True, mic_col), (34, 231))
-            pygame.draw.line(screen, (220, 225, 230), (25, 265), (250, 265), 1)
+            screen.blit(f_menu.render(mic_label, True, mic_col), (54, 248))
+            pygame.draw.line(screen, (220, 225, 230), (45, 282), (270, 282), 1)
 
             # 5. Log Asisten AI
             pygame.draw.rect(screen, (245, 252, 248), item_log_rect, border_radius=8)
-            screen.blit(f_menu.render('📋 Log Asisten AI', True, (25, 135, 84)), (34, 281))
-            pygame.draw.line(screen, (220, 225, 230), (25, 315), (250, 315), 1)
+            screen.blit(f_menu.render('📋 Log Asisten AI', True, (25, 135, 84)), (54, 298))
+            pygame.draw.line(screen, (220, 225, 230), (45, 332), (270, 332), 1)
 
             # 6. Logout
             pygame.draw.rect(screen, (255, 246, 246), item_logout_rect, border_radius=8)
-            screen.blit(f_menu.render('🚪 Logout', True, (210, 40, 50)), (34, 331))
+            screen.blit(f_menu.render('🚪 Logout', True, (210, 40, 50)), (54, 348))
 
         # Modal Siram Manual
         if show_manual_modal:

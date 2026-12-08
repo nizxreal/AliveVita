@@ -19,13 +19,13 @@ Aturan anti-konflik:
 - Jalankan `python3 setup.py --role <esp32|flutter|rpi|all>` (atau `python3 setup.py` lalu pilih role) setelah clone untuk menyimpan `.alive_role`, menyaring folder via sparse-checkout, dan menyiapkan environment khusus role tersebut.
 - Cek kelolosan komponen kapan saja dengan `python3 setup.py --verify`.
 
-## 2. Kondisi & Persentase Progres Kode (Update Terakhir: 2026-12-05)
+## 2. Kondisi & Persentase Progres Kode (Update Terakhir: 2026-12-08)
 
 | Komponen | Progres | Status Saat Ini | Target Berikutnya |
 |----------|---------|-----------------|-------------------|
 | Flutter App (`lib/`) | 92% | Rebranding ALIVE selesai, UI sensor LDR + pH Air + kontrol Solenoid & Drainase + REST snapshot fallback & optimasi loading/schedule siap, `flutter analyze` & `flutter test` 0 error | Uji integrasi live dengan ESP1 & ESP2 setelah firmware 2-node aktif |
 | ESP32 Firmware (`firmware_esp32_alive/`, `esp_linoplantsystem/`) | 81% | Firmware terpisah ESP1 sensor-only + ESP2 actuator-only; kedua sketch compile ESP32, Wi-Fi non-blocking, reusable WiFiClientSecure + HTTPClient, `FAIL_RESET_LIMIT` recovery, ringkasan Serial Monitor ESP1 rapi. ESP2: semua relay Active LOW (termasuk Fill Valve), debounce limit switch, pemulihan state drain dari error, monitor actuator + JSON actuator terakhir, dan perbaikan penerapan pump manual. Setiap sketch kini punya `platformio.ini` + `.gitignore` sendiri sehingga build ESP1/ESP2 bisa direproduksi langsung dari repo (`pio run --project-dir <sketch>`), plus simulator dummy aktuator ESP2 di `esp_linoplantsystem/tools/`. ESP1: LCD I2C 16x2 (SDA 21/SCL 22) 2 halaman (moisture+suhu, pH tanah) + pesan error RS485, auto-detect baudrate Modbus 4800/9600, baca 4 register (moisture/temp/EC/pH), offset kalibrasi pH tanah `SOIL_PH_OFFSET = 1.8`. Kontrak RTDB & integrasi APK teruji | Flash dan uji hardware dua board, kalibrasi pH, verifikasi relay/limit switch serta AUTO/MANUAL dan fail-safe live; integrasi akhir Flutter/RPi |
-| RPi Backend (`rpi_backend/`) | 98% | Display Pygame 3 mood + LDR + thread-safe `FirebaseSync`, pill status koneksi Firebase, fallback sensor kosong & cache surface font, Voice Assistant (16kHz, in-process edge-tts, `thinking_budget=0`, intent `master`/`stop_all`/LDR/pH air) + `FirebaseRTDB` thread-local session, file legacy dihapus | Uji deploy live saat RPi menyala |
+| RPi Backend (`rpi_backend/`) | 99% | Migrasi LLM ke 9router (`LLMClient`, autostart di `run_all.sh`), Push-to-Talk tombol kanan bawah LCD + delay 2 detik hening, mapping ekspresi Mode AUTO ALIVE (`sm<60%`, `h<60%`) + highlight merah sensor pemicu, tombol menu digeser, delay 10 detik buka/tutup solenoid & drainase, `preview_ekspresi.html` | Uji audio live saat USB mic & speaker terpasang |
 | Integrasi & Tooling Repo | 91% | Monorepo clean, `setup.py` + brankas `secrets.enc` + panduan `HERMES.md`, artefak build PlatformIO (`.pio/`, `compile_commands.json`) di-ignore global | Push `secrets.enc` & uji sparse-checkout oleh tim |
 
 **Total Progres Keseluruhan ALIVE: ~91%**

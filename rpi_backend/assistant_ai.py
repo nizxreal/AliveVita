@@ -16,7 +16,7 @@ import numpy as np
 import sounddevice as sd
 import speech_recognition as sr
 from firebase_client import FirebaseRTDB, describe_sensors
-from llm_client import GeminiRotator
+from llm_client import LLMClient
 from intent import route_intent, local_answer
 from dotenv import load_dotenv
 
@@ -24,19 +24,33 @@ load_dotenv()
 
 SAMPLE_RATE = 16000
 CHANNELS = 1
-MAX_RECORD_SEC = 5.0
-SILENCE_TIMEOUT_SEC = 0.55
+MAX_RECORD_SEC = 12.0
+SILENCE_TIMEOUT_SEC = 2.0
+WAIT_SPEECH_SEC = 5.0
 ENERGY_THRESHOLD = 350
 VOICE_ID = os.getenv("TTS_VOICE", "id-ID-GadisNeural")
 TTS_RATE = os.getenv("TTS_RATE", "+5%")
 TTS_PITCH = os.getenv("TTS_PITCH", "+0Hz")
 TALKING_FLAG = "/tmp/smile_talking"
+TALK_TRIGGER_FLAG = "/tmp/smile_talk_trigger"
+LISTENING_FLAG = "/tmp/smile_listening"
 
 _recognizer = sr.Recognizer()
 _cached_playback_dev = None
 _cached_input_dev = None
 _cached_sample_rate = None
 _cached_sensor_context = ""
+
+
+def _set_flag(path, active):
+    try:
+        if active:
+            with open(path, "w") as f:
+                f.write("1")
+        elif os.path.exists(path):
+            os.remove(path)
+    except OSError:
+        pass
 
 
 def find_playback_device():
@@ -156,8 +170,7 @@ def listen_sounddevice():
     try:
         mic_idx = find_input_device()
         if mic_idx is None:
-            print("(Mic input belum terdeteksi, tunggu 5 detik...)")
-            time.sleep(5)
+            print("(Mic input belum terdeteksi)")
             return None
         print("[Mendengarkan...]")
         rate = _get_input_sample_rate(mic_idx)
@@ -189,8 +202,8 @@ def listen_sounddevice():
                         break
                 else:
                     pre_roll.append(chunk)
-                    if (now - start_time) >= 3.0:
-                        print("(Suara terlalu pelan)")
+                    if (now - start_time) >= WAIT_SPEECH_SEC:
+                        print("(Tidak ada suara terdeteksi)")
                         return None
 
                 if (now - start_time) >= MAX_RECORD_SEC:
@@ -289,23 +302,34 @@ async def schedule_loop(db: FirebaseRTDB):
 async def main():
     global _cached_sensor_context
     _set_talking(False)
+    _set_flag(LISTENING_FLAG, False)
+    _set_flag(TALK_TRIGGER_FLAG, False)
     db = FirebaseRTDB()
-    gemini = GeminiRotator()
+    llm = LLMClient()
+    switch_delay = 10.0
+    last_fill_cmd_ts = 0.0
+    last_drain_cmd_ts = 0.0
     print("=" * 60)
-    print("ALIVE / smile AI VOICE ASSISTANT")
-    print("Contoh: 'status tanaman', 'nyalakan pompa', 'keluar'")
+    print("ALIVE / smile AI VOICE ASSISTANT (Push-to-Talk LCD)")
+    print("Tekan tombol Bicara di LCD untuk mulai berbicara.")
     print("=" * 60)
 
     sched_task = asyncio.create_task(schedule_loop(db))
-    await speak("Sistem ALIVE siap. Ada yang bisa saya bantu?")
+    await speak("Sistem ALIVE siap. Tekan tombol bicara jika perlu bantuan.")
 
     try:
         while True:
-            if os.path.exists("/tmp/assistant_mic_muted"):
-                await asyncio.sleep(0.5)
+            if os.path.exists("/tmp/assistant_mic_muted") or not os.path.exists(TALK_TRIGGER_FLAG):
+                await asyncio.sleep(0.15)
                 continue
 
-            user_input = await asyncio.to_thread(listen_sounddevice)
+            _set_flag(TALK_TRIGGER_FLAG, False)
+            await speak("Siap mendengarkan.")
+            _set_flag(LISTENING_FLAG, True)
+            try:
+                user_input = await asyncio.to_thread(listen_sounddevice)
+            finally:
+                _set_flag(LISTENING_FLAG, False)
             if not user_input:
                 continue
 
@@ -328,7 +352,12 @@ async def main():
                     await asyncio.to_thread(db.set_water_pump, intent["state"])
                     await speak("Pompa air penyiraman dinyalakan." if intent["state"] else "Pompa air penyiraman dimatikan.")
                 elif intent["target"] == "fill":
+                    wait_s = max(0.0, switch_delay - (time.monotonic() - last_fill_cmd_ts))
+                    if last_fill_cmd_ts > 0 and wait_s > 0.2:
+                        await speak(f"Menunggu jeda {int(round(wait_s))} detik sebelum mengubah solenoid isi air.")
+                        await asyncio.sleep(wait_s)
                     await asyncio.to_thread(db.set_fill_valve, intent["state"])
+                    last_fill_cmd_ts = time.monotonic()
                     await speak("Solenoid pengisian air dibuka." if intent["state"] else "Solenoid pengisian air ditutup.")
                 else:
                     await asyncio.to_thread(db.set_mist_pump, intent["state"])
@@ -336,7 +365,14 @@ async def main():
 
             elif intent["type"] == "drain":
                 cmd = intent["cmd"]
+                if cmd in ("open", "close"):
+                    wait_s = max(0.0, switch_delay - (time.monotonic() - last_drain_cmd_ts))
+                    if last_drain_cmd_ts > 0 and wait_s > 0.2:
+                        await speak(f"Menunggu jeda {int(round(wait_s))} detik sebelum mengubah drainase.")
+                        await asyncio.sleep(wait_s)
                 await asyncio.to_thread(db.set_drain_cmd, cmd)
+                if cmd in ("open", "close"):
+                    last_drain_cmd_ts = time.monotonic()
                 if cmd == "open":
                     await speak("Perintah buka drainase dikirim.")
                 elif cmd == "close":
@@ -358,16 +394,18 @@ async def main():
                         sensors = await asyncio.to_thread(db.get_sensors)
                         sensor_context = describe_sensors(sensors)
                         _cached_sensor_context = sensor_context
-                    response = await asyncio.to_thread(gemini.ask, user_input, sensor_context)
+                    response = await asyncio.to_thread(llm.ask, user_input, sensor_context)
                     if response:
                         await speak(response)
-                    elif gemini.has_keys:
+                    elif llm.has_keys:
                         await speak("Maaf, koneksi asisten sedang bermasalah. Coba lagi sebentar ya.")
                     else:
                         await speak("Aku bisa ngobrol soal tanaman, sensor, tanah, dan penyiraman. Coba tanya kondisi tanaman ya.")
     finally:
         sched_task.cancel()
         _set_talking(False)
+        _set_flag(LISTENING_FLAG, False)
+        _set_flag(TALK_TRIGGER_FLAG, False)
 
 
 if __name__ == "__main__":
