@@ -168,6 +168,7 @@ def listen_hold_to_talk():
         mic_idx = find_input_device()
         if mic_idx is None:
             print("(Mic input belum terdeteksi)")
+            time.sleep(0.8)
             return None
         print("[Mendengarkan (tahan tombol mic)...]")
         rate = _get_input_sample_rate(mic_idx)
