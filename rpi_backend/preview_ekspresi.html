@@ -270,6 +270,11 @@ let masterAuto = true;
 let micMuted = false;
 let talkState = 'standby'; // 'standby' | 'listening' | 'talking'
 let talkSimTimer = null;
+const MIC_CENTER = { x: WIDTH - 56, y: 558, r: 28 };
+let previewLogs = [
+  '[User]: cek kondisi tanaman',
+  '[AI]: Halo! Suhu 26.5°C, kelembapan udara 68%, tanah 65% — semua oke dan sehat banget.',
+];
 let actuators = { wp: false, mp: false, fv: false, drain: false };
 
 const PRESET_VALUES = {
@@ -387,28 +392,39 @@ canvas.addEventListener('click', (e) => {
   }
 
   if (inRect(x, y, HB.x, HB.y, HB.w, HB.h)) { menuOpen = true; return; }
-  if (inRect(x, y, WIDTH - 205, 540, 185, 44)) {
-    if (micMuted || talkState !== 'standby') return;
-    talkState = 'talking';
-    face.isTalking = true;
-    clearTimeout(talkSimTimer);
-    talkSimTimer = setTimeout(() => {
-      talkState = 'listening';
-      face.isTalking = false;
-      talkSimTimer = setTimeout(() => {
-        talkState = 'talking';
-        face.isTalking = true;
-        talkSimTimer = setTimeout(() => {
-          talkState = 'standby';
-          face.isTalking = false;
-        }, 1600);
-      }, 2000);
-    }, 900);
-    return;
-  }
   if (y < 220) face.react('pet');
   else if (y < 420) face.react('poke');
 });
+
+function startHoldMic(clientX, clientY) {
+  if (menuOpen || showManualModal || showMaskingModal || showLogModal || micMuted || talkState !== 'standby') return;
+  const rect = canvas.getBoundingClientRect();
+  const x = (clientX - rect.left) * (WIDTH / rect.width);
+  const y = (clientY - rect.top) * (HEIGHT / rect.height);
+  const dx = x - MIC_CENTER.x, dy = y - MIC_CENTER.y;
+  if (dx * dx + dy * dy <= (MIC_CENTER.r + 10) ** 2) {
+    talkState = 'listening';
+    previewLogs.push('[Mendengarkan (tahan tombol mic)...]');
+  }
+}
+
+function releaseHoldMic() {
+  if (talkState !== 'listening') return;
+  talkState = 'talking';
+  face.isTalking = true;
+  previewLogs.push('[User]: cek kondisi tanaman sekarang');
+  clearTimeout(talkSimTimer);
+  talkSimTimer = setTimeout(() => {
+    previewLogs.push('[AI]: Kondisi tanaman aman, kelembapan tanah dan udara sesuai batas normal.');
+    talkState = 'standby';
+    face.isTalking = false;
+  }, 1500);
+}
+
+canvas.addEventListener('mousedown', (e) => startHoldMic(e.clientX, e.clientY));
+window.addEventListener('mouseup', releaseHoldMic);
+canvas.addEventListener('touchstart', (e) => { if (e.touches[0]) startHoldMic(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+window.addEventListener('touchend', releaseHoldMic);
 
 function drawBtn(x, y, w, h, text, bCol, aCol, active, icon) {
   ctx.fillStyle = active ? aCol : bCol;
@@ -479,16 +495,32 @@ function loop(now) {
     ctx.fillText(t, 68 + i * 150, 492);
   });
 
-  // Push-to-Talk Button (bottom-right)
-  let tCol = 'rgb(30,136,229)', tLbl = '🎤 Bicara';
-  if (micMuted) { tCol = 'rgb(140,148,160)'; tLbl = '🎤 Mic Mati'; }
-  else if (talkState === 'listening') { tCol = 'rgb(30,180,80)'; tLbl = '🎤 Mendengarkan...'; }
-  else if (talkState === 'talking' || face.isTalking) { tCol = 'rgb(230,120,20)'; tLbl = '🔊 Menjawab...'; }
-  ctx.fillStyle = tCol;
-  roundRect(ctx, WIDTH - 205, 540, 185, 44, 12); ctx.fill();
+  // 1-Line Live Log Ticker (bottom-left)
+  const latestLine = previewLogs[previewLogs.length - 1] || '';
+  if (latestLine) {
+    let tkCol = 'rgb(100,105,115)';
+    if (latestLine.includes('[User]')) tkCol = 'rgb(25,135,84)';
+    else if (latestLine.includes('[AI]')) tkCol = 'rgb(30,110,200)';
+    const tkTxt = latestLine.length <= 78 ? latestLine : latestLine.slice(0, 75) + '...';
+    ctx.fillStyle = tkCol; ctx.font = '15px Arial'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(tkTxt, 54, 558);
+  }
+
+  // Circular Hold-to-Talk Mic Button (bottom-right)
+  let mCol = 'rgb(30,136,229)';
+  if (micMuted) mCol = 'rgb(140,148,160)';
+  else if (talkState === 'listening') mCol = 'rgb(30,180,80)';
+  else if (talkState === 'talking' || face.isTalking) mCol = 'rgb(230,120,20)';
+  ctx.fillStyle = mCol;
+  ctx.beginPath(); ctx.arc(MIC_CENTER.x, MIC_CENTER.y, MIC_CENTER.r, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
-  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 18px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(tLbl, WIDTH - 205 + 185 / 2, 540 + 22);
+  // Vector mic icon
+  ctx.fillStyle = '#ffffff';
+  roundRect(ctx, MIC_CENTER.x - 5, MIC_CENTER.y - 13, 10, 15, 5); ctx.fill();
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(MIC_CENTER.x, MIC_CENTER.y - 1, 9, 0, Math.PI); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(MIC_CENTER.x, MIC_CENTER.y + 8); ctx.lineTo(MIC_CENTER.x, MIC_CENTER.y + 13); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(MIC_CENTER.x - 6, MIC_CENTER.y + 13); ctx.lineTo(MIC_CENTER.x + 6, MIC_CENTER.y + 13); ctx.stroke();
 
   // Dropdown Menu (6 items)
   if (menuOpen) {
@@ -571,10 +603,22 @@ function loop(now) {
     ctx.fillStyle = 'rgb(45,52,65)'; roundRect(ctx, 875, 45, 45, 40, 8); ctx.fill();
     ctx.fillStyle = 'rgb(200,210,220)'; ctx.font = 'bold 18px Arial'; ctx.textAlign = 'center';
     ctx.fillText('✕', 897, 65);
-    ctx.fillStyle = 'rgb(110,235,140)'; ctx.font = '15px Consolas'; ctx.textAlign = 'left';
-    ctx.fillText('[User] cek kondisi tanaman', 105, 115);
-    ctx.fillStyle = 'rgb(255,215,100)';
-    ctx.fillText('[AI] Suhu 26.4C, kelembaban tanah 62%, kondisi normal.', 105, 145);
+    // Wrapped log rows
+    ctx.font = '15px Consolas'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const wrapped = [];
+    for (const line of previewLogs) {
+      let col = 'rgb(205,215,225)';
+      if (line.includes('[User]')) col = 'rgb(110,235,140)';
+      else if (line.includes('[AI]')) col = 'rgb(255,215,100)';
+      else if (line.includes('[Mendengarkan')) col = 'rgb(120,185,255)';
+      for (let i = 0; i < line.length; i += 82) {
+        wrapped.push({ txt: line.slice(i, i + 82), col });
+      }
+    }
+    wrapped.slice(-15).forEach((row, i) => {
+      ctx.fillStyle = row.col;
+      ctx.fillText(row.txt, 105, 115 + i * 26);
+    });
     ctx.fillStyle = 'rgb(45,55,72)'; roundRect(ctx, 422, 510, 180, 45, 10); ctx.fill();
     ctx.fillStyle = 'rgb(240,245,250)'; ctx.font = 'bold 18px Arial'; ctx.textAlign = 'center';
     ctx.fillText('Tutup Log', 512, 532);
