@@ -388,7 +388,7 @@ class _SchedulePageState extends State<SchedulePage> {
                       Expanded(
                         child: _buildPumpControlCard(
                           title: 'Water Pump',
-                          subtitle: 'GPIO 18',
+                          subtitle: '',
                           isActive: widget.waterPumpActive,
                           icon: Icons.water,
                           color: Color(0xFF7B1030),
@@ -401,7 +401,7 @@ class _SchedulePageState extends State<SchedulePage> {
                       Expanded(
                         child: _buildPumpControlCard(
                           title: 'Mist Pump',
-                          subtitle: 'GPIO 19',
+                          subtitle: '',
                           isActive: widget.mistPumpActive,
                           icon: Icons.air,
                           color: const Color(0xFFD4A855),
@@ -413,10 +413,9 @@ class _SchedulePageState extends State<SchedulePage> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  // TODO(firebase-path): Aktuator baru ESP2 (Solenoid Isi Air & Drainase)
                   _buildPumpControlCard(
                     title: 'Solenoid Isi Air',
-                    subtitle: 'GPIO 17 • Manual Only (Path: /sips/actuators/fill_valve)',
+                    subtitle: 'Manual Only',
                     isActive: widget.fillValveActive,
                     icon: Icons.water_drop_outlined,
                     color: const Color(0xFF1E88E5),
@@ -673,45 +672,38 @@ class _SchedulePageState extends State<SchedulePage> {
               color: isActive ? color : Colors.grey,
             ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            subtitle,
-            style: TextStyle(fontSize: 10, color: Colors.grey.shade500),
-          ),
+          if (subtitle.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              subtitle,
+              style: TextStyle(fontSize: 10, color: Colors.grey.shade500),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  // TODO(firebase-path): Kontrol manual Drainase ESP2 (/sips/actuators/drain_cmd & drain_state)
   Widget _buildDrainControlCard() {
     final cmdLower = widget.drainCmd.toLowerCase();
     final stateLower = widget.drainState.toLowerCase();
-    final state = widget.drainState.toUpperCase();
-    final bool isActive = cmdLower == 'open'
+    // ON = close, OFF = open
+    final bool isClosedOn = cmdLower == 'close'
         ? true
-        : cmdLower == 'close'
+        : cmdLower == 'open'
             ? false
-            : (stateLower == 'open' || stateLower == 'opening');
+            : (stateLower == 'closed' || stateLower == 'closing');
+    final String statusLabel = stateLower == 'error'
+        ? 'ERROR'
+        : isClosedOn
+            ? 'CLOSE'
+            : 'OPEN';
     const activeColor = Color(0xFF2E7D32);
-    final Color stateColor;
-    switch (stateLower) {
-      case 'open':
-        stateColor = activeColor;
-        break;
-      case 'closed':
-        stateColor = const Color(0xFF1E88E5);
-        break;
-      case 'opening':
-      case 'closing':
-        stateColor = const Color(0xFFFF9800);
-        break;
-      case 'error':
-        stateColor = const Color(0xFFE53935);
-        break;
-      default:
-        stateColor = Colors.grey;
-    }
+    final Color stateColor = stateLower == 'error'
+        ? const Color(0xFFE53935)
+        : isClosedOn
+            ? const Color(0xFF1E88E5)
+            : activeColor;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -719,98 +711,75 @@ class _SchedulePageState extends State<SchedulePage> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isActive ? activeColor : Colors.grey.shade300,
-          width: isActive ? 2 : 1,
+          color: isClosedOn ? const Color(0xFF1E88E5) : Colors.grey.shade300,
+          width: isClosedOn ? 2 : 1,
         ),
         boxShadow: [
           BoxShadow(
-            color: isActive
-                ? activeColor.withValues(alpha: 0.18)
+            color: isClosedOn
+                ? const Color(0xFF1E88E5).withValues(alpha: 0.18)
                 : Colors.black.withValues(alpha: 0.03),
             blurRadius: 8,
             offset: const Offset(0, 3),
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
+          Expanded(
+            child: Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor:
+                      isClosedOn ? const Color(0xFF1E88E5) : Colors.grey.shade200,
+                  child: Icon(
+                    Icons.sync_alt,
+                    color: isClosedOn ? Colors.white : Colors.grey,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'Drainase Motor DC',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF7B1030),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      backgroundColor:
-                          isActive ? activeColor : Colors.grey.shade200,
-                      child: Icon(
-                        Icons.sync_alt,
-                        color: isActive ? Colors.white : Colors.grey,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Drainase Motor DC',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF7B1030),
-                            ),
-                          ),
-                          Text(
-                            'GPIO 5/21 • LS A:13 LS B:12',
-                            style: TextStyle(fontSize: 10, color: Colors.grey),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: stateColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  statusLabel,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: stateColor,
+                  ),
                 ),
               ),
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: stateColor.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      state,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: stateColor,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Switch(
-                    value: isActive,
-                    activeThumbColor: activeColor,
-                    onChanged: (val) => widget.firebaseService
-                        .setDrainCmd(val ? 'open' : 'close'),
-                  ),
-                ],
+              const SizedBox(width: 6),
+              Switch(
+                value: isClosedOn,
+                activeThumbColor: const Color(0xFF1E88E5),
+                onChanged: (val) => widget.firebaseService
+                    .setDrainCmd(val ? 'close' : 'open'),
               ),
             ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            isActive ? 'AKTIF (BUKA / ON)' : 'MATI (TUTUP / OFF)',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-              color: isActive ? activeColor : Colors.grey,
-            ),
           ),
         ],
       ),

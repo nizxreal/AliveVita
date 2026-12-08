@@ -2,6 +2,10 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-08] - [flutter] Rapikan kartu aktuator Schedule (hapus GPIO, Solenoid Manual Only, Drainase ON=CLOSE)
+- `lib/schedule_page.dart`: hapus semua label `GPIO` di Water Pump, Mist Pump, Solenoid Isi Air, dan Drainase Motor DC; pertahankan hanya `Manual Only` pada Solenoid Isi Air; ubah switch Drainase Motor DC agar `ON = close` dan `OFF = open`, hapus teks `MATI (TUTUP / OFF)`, dan tampilkan pill `OPEN` / `CLOSE` (atau `ERROR`).
+- Verifikasi: `python3 setup.py --role flutter --verify` (`flutter analyze --no-fatal-infos` & `flutter test`) lulus 0 error.
+
 ## [2026-12-08] - [flutter] Cegah overflow UI lintas ukuran layar HP & font sistem
 - `lib/main.dart`: clamp `MediaQuery.textScaler` (`0.85..1.1`) di `MaterialApp.builder` agar label `NavigationBar` (`Dashboard`, dll.) dan card tidak terpotong/overflow di HP berlayar kecil atau font sistem besar.
 - `lib/schedule_page.dart`: bungkus judul `Jadwal Penyiraman Otomatis` & `Drainase Motor DC` dengan `Expanded`, serta ubah baris waktu+durasi kartu jadwal ke `Wrap`.
