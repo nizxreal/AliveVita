@@ -2,6 +2,11 @@
 
 All notable changes to the ALIVE Plant System project will be documented in this file.
 
+## [2026-12-08] - [flutter] Cegah overflow UI lintas ukuran layar HP & font sistem
+- `lib/main.dart`: clamp `MediaQuery.textScaler` (`0.85..1.1`) di `MaterialApp.builder` agar label `NavigationBar` (`Dashboard`, dll.) dan card tidak terpotong/overflow di HP berlayar kecil atau font sistem besar.
+- `lib/schedule_page.dart`: bungkus judul `Jadwal Penyiraman Otomatis` & `Drainase Motor DC` dengan `Expanded`, serta ubah baris waktu+durasi kartu jadwal ke `Wrap`.
+- Verifikasi: `python3 setup.py --role flutter --verify` (`flutter analyze --no-fatal-infos` & `flutter test`) lulus 0 error.
+
 ## [2026-12-08] - [rpi] Migrasi 9router, Push-to-Talk LCD, mapping AUTO ALIVE, dan preview HTML
 - `rpi_backend/llm_client.py`, `rpi_backend/assistant_ai.py`, `rpi_backend/intent.py`, `rpi_backend/.env.example`: migrasi LLM dari Gemini ke OpenAI-compatible 9router (`LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`), longgarkan prompt/hapus jawaban template `local_answer()` dengan tetap menolak pertanyaan nyeleneh, ubah voice assistant ke Push-to-Talk via `/tmp/smile_talk_trigger` (jeda hening 2 detik), serta tambah jeda 10 detik antar perintah buka/tutup solenoid isi air & drainase.
 - `rpi_backend/display_ekspresi_pygame.py`: sesuaikan mapping ekspresi Mode AUTO ALIVE (`sm < 60%`, `h < 60%`) dengan highlight merah pada sensor pemicu, geser posisi tombol hamburger ke `(40, 32)`, tambah tombol Push-to-Talk di kanan bawah, serta delay 10 detik buka/tutup `fill_valve` & `drain_cmd`.
